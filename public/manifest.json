@@ -1,0 +1,10 @@
+﻿{
+  "name": "AutoVitrina (VitrinaCars) - Vitrina Automotriz Verificada",
+  "short_name": "AutoVitrina",
+  "description": "Catálogo automotriz ultraliviano con Sello de Verificación Documental, CRM IA y planes Financiauto.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#f59e0b",
+  "orientation": "any"
+}

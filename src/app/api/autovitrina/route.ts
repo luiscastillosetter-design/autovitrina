@@ -1,0 +1,349 @@
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+
+function getAdmin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false } });
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Row = Record<string, any>;
+
+const fmt = (iso?: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })
+    : undefined;
+
+const mapVehicle = (r: Row) => ({
+  id: r.id,
+  agencyId: r.agency_id,
+  title: r.title,
+  brand: r.brand,
+  model: r.model,
+  year: r.year,
+  priceUsd: Number(r.price_usd),
+  mileageKm: r.mileage_km,
+  transmission: r.transmission,
+  fuel: r.fuel,
+  plateLast4: r.plate_last4,
+  location: r.location,
+  description: r.description,
+  status: r.status,
+  isVerified: r.is_verified,
+  verificationChecklist: r.verification_checklist ?? {},
+  acceptsFinanciauto: r.accepts_financiauto,
+  minDownPaymentUsd: r.min_down_payment_usd != null ? Number(r.min_down_payment_usd) : undefined,
+  estimatedMonthlyUsd: r.estimated_monthly_usd != null ? Number(r.estimated_monthly_usd) : undefined,
+  primaryOrientation: r.primary_orientation,
+  media: r.media ?? [],
+  createdBySellerId: r.created_by_seller_id,
+  createdBySellerName: r.created_by_seller_name,
+  viewsCount: r.views_count,
+  whatsappClicksCount: r.whatsapp_clicks_count,
+  createdAt: r.created_at,
+});
+
+const mapSeller = (r: Row) => ({
+  id: r.id,
+  agencyId: r.agency_id,
+  name: r.name,
+  slug: r.slug,
+  whatsappPhone: r.whatsapp_phone,
+  role: r.role,
+  active: r.active,
+  leadsCount: r.leads_count,
+});
+
+const mapLead = (r: Row) => ({
+  id: r.id,
+  vehicleId: r.vehicle_id,
+  vehicleTitle: r.vehicle_title,
+  vehiclePriceUsd: Number(r.vehicle_price_usd),
+  buyerName: r.buyer_name,
+  buyerPhone: r.buyer_phone,
+  wantsFinanciauto: r.wants_financiauto,
+  assignedSellerId: r.assigned_seller_id,
+  assignedSellerName: r.assigned_seller_name,
+  aiTemperature: r.ai_temperature,
+  status: r.status,
+  createdAt: fmt(r.created_at) ?? '',
+});
+
+const mapTestDrive = (r: Row) => ({
+  id: r.id,
+  vehicleId: r.vehicle_id,
+  vehicleTitle: r.vehicle_title,
+  sellerId: r.seller_id,
+  sellerName: r.seller_name,
+  clientName: r.client_name,
+  clientCedula: r.client_cedula,
+  clientPhone: r.client_phone,
+  departureTime: fmt(r.departure_time) ?? '',
+  returnTime: fmt(r.return_time),
+  status: r.status,
+  notes: r.notes ?? undefined,
+});
+
+const mapReminder = (r: Row) => ({
+  id: r.id,
+  sellerId: r.seller_id,
+  leadName: r.lead_name,
+  vehicleTitle: r.vehicle_title,
+  note: r.note,
+  remindAt: r.remind_at,
+  completed: r.completed,
+});
+
+const fail = (message: string, status = 400) =>
+  NextResponse.json({ ok: false, error: message }, { status });
+
+export async function GET() {
+  const db = getAdmin();
+  if (!db) return fail('Supabase no configurado en el servidor.', 503);
+
+  const order = { ascending: false } as const;
+  const [v, s, l, t, r] = await Promise.all([
+    db.from('vehicles').select('*').order('created_at', order),
+    // Nunca se selecciona la columna `pin`.
+    db
+      .from('seller_profiles')
+      .select('id, agency_id, name, slug, whatsapp_phone, role, active, leads_count, created_at')
+      .order('created_at', order),
+    db.from('leads').select('*').order('created_at', order),
+    db.from('test_drive_logs').select('*').order('departure_time', order),
+    db.from('ai_reminders').select('*').order('created_at', order),
+  ]);
+
+  const err = v.error || s.error || l.error || t.error || r.error;
+  if (err) return fail(err.message, 500);
+
+  return NextResponse.json({
+    ok: true,
+    vehicles: (v.data ?? []).map(mapVehicle),
+    sellers: (s.data ?? []).map(mapSeller),
+    leads: (l.data ?? []).map(mapLead),
+    testDrives: (t.data ?? []).map(mapTestDrive),
+    reminders: (r.data ?? []).map(mapReminder),
+  });
+}
+
+export async function POST(req: Request) {
+  const db = getAdmin();
+  if (!db) return fail('Supabase no configurado en el servidor.', 503);
+
+  let body: Row;
+  try {
+    body = await req.json();
+  } catch {
+    return fail('JSON inválido.');
+  }
+
+  const { action, payload: p = {} } = body as { action?: string; payload?: Row };
+  if (!action) return fail('Falta action.');
+
+  const done = (error: { message: string } | null) =>
+    error ? fail(error.message, 500) : NextResponse.json({ ok: true });
+
+  switch (action) {
+    case 'add_vehicle': {
+      const { error } = await db.from('vehicles').upsert({
+        id: p.id,
+        agency_id: p.agencyId,
+        title: p.title,
+        brand: p.brand,
+        model: p.model,
+        year: p.year,
+        price_usd: p.priceUsd,
+        mileage_km: p.mileageKm,
+        transmission: p.transmission,
+        fuel: p.fuel,
+        plate_last4: p.plateLast4,
+        location: p.location,
+        description: p.description ?? '',
+        status: p.status ?? 'disponible',
+        is_verified: p.isVerified ?? false,
+        verification_checklist: p.verificationChecklist ?? {},
+        accepts_financiauto: p.acceptsFinanciauto ?? false,
+        min_down_payment_usd: p.minDownPaymentUsd ?? null,
+        estimated_monthly_usd: p.estimatedMonthlyUsd ?? null,
+        primary_orientation: p.primaryOrientation ?? 'landscape',
+        media: p.media ?? [],
+        created_by_seller_id: p.createdBySellerId,
+        created_by_seller_name: p.createdBySellerName,
+        views_count: p.viewsCount ?? 0,
+        whatsapp_clicks_count: p.whatsappClicksCount ?? 0,
+      });
+      return done(error);
+    }
+
+    case 'update_vehicle': {
+      const m: Row = {};
+      const f = p.fields ?? {};
+      if (f.status !== undefined) m.status = f.status;
+      if (f.priceUsd !== undefined) m.price_usd = f.priceUsd;
+      if (f.title !== undefined) m.title = f.title;
+      if (f.description !== undefined) m.description = f.description;
+      if (f.mileageKm !== undefined) m.mileage_km = f.mileageKm;
+      if (f.isVerified !== undefined) m.is_verified = f.isVerified;
+      if (f.verificationChecklist !== undefined) m.verification_checklist = f.verificationChecklist;
+      if (f.media !== undefined) m.media = f.media;
+      if (!p.id || Object.keys(m).length === 0) return fail('Datos de actualización inválidos.');
+      const { error } = await db.from('vehicles').update(m).eq('id', p.id);
+      return done(error);
+    }
+
+    case 'delete_vehicle': {
+      if (!p.id) return fail('Falta id.');
+      const { error } = await db.from('vehicles').delete().eq('id', p.id);
+      return done(error);
+    }
+
+    case 'increment_view': {
+      if (!p.id) return fail('Falta id.');
+      const { data, error: e1 } = await db
+        .from('vehicles')
+        .select('views_count')
+        .eq('id', p.id)
+        .single();
+      if (e1) return fail(e1.message, 500);
+      const { error } = await db
+        .from('vehicles')
+        .update({ views_count: (data?.views_count ?? 0) + 1 })
+        .eq('id', p.id);
+      return done(error);
+    }
+
+    case 'add_lead': {
+      const { error } = await db.from('leads').upsert({
+        id: p.id,
+        vehicle_id: p.vehicleId,
+        vehicle_title: p.vehicleTitle,
+        vehicle_price_usd: p.vehiclePriceUsd,
+        buyer_name: p.buyerName,
+        buyer_phone: p.buyerPhone,
+        wants_financiauto: p.wantsFinanciauto ?? false,
+        assigned_seller_id: p.assignedSellerId,
+        assigned_seller_name: p.assignedSellerName,
+        ai_temperature: p.aiTemperature ?? 'tibio',
+        status: p.status ?? 'nuevo',
+      });
+      if (error) return fail(error.message, 500);
+      // Contador de clics WhatsApp (mejor esfuerzo, no bloquea el lead).
+      const { data: veh } = await db
+        .from('vehicles')
+        .select('whatsapp_clicks_count')
+        .eq('id', p.vehicleId)
+        .single();
+      if (veh) {
+        await db
+          .from('vehicles')
+          .update({ whatsapp_clicks_count: (veh.whatsapp_clicks_count ?? 0) + 1 })
+          .eq('id', p.vehicleId);
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    case 'start_test_drive': {
+      const { error } = await db.from('test_drive_logs').upsert({
+        id: p.id,
+        vehicle_id: p.vehicleId,
+        vehicle_title: p.vehicleTitle,
+        seller_id: p.sellerId,
+        seller_name: p.sellerName,
+        client_name: p.clientName,
+        client_cedula: p.clientCedula,
+        client_phone: p.clientPhone,
+        status: 'en_curso',
+        notes: p.notes ?? null,
+      });
+      if (error) return fail(error.message, 500);
+      await db.from('vehicles').update({ status: 'en_prueba' }).eq('id', p.vehicleId);
+      return NextResponse.json({ ok: true });
+    }
+
+    case 'finish_test_drive': {
+      if (!p.id) return fail('Falta id.');
+      const { data, error } = await db
+        .from('test_drive_logs')
+        .update({ status: 'finalizado', return_time: new Date().toISOString() })
+        .eq('id', p.id)
+        .select('vehicle_id')
+        .single();
+      if (error) return fail(error.message, 500);
+      if (data?.vehicle_id) {
+        await db.from('vehicles').update({ status: 'disponible' }).eq('id', data.vehicle_id);
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    case 'add_seller': {
+      const { error } = await db.from('seller_profiles').upsert({
+        id: p.id,
+        agency_id: p.agencyId,
+        name: p.name,
+        slug: p.slug,
+        whatsapp_phone: p.whatsappPhone,
+        role: p.role ?? 'seller',
+        active: p.active ?? true,
+        leads_count: p.leadsCount ?? 0,
+        ...(p.pin ? { pin: String(p.pin) } : {}),
+      });
+      return done(error);
+    }
+
+    case 'delete_seller': {
+      if (!p.id) return fail('Falta id.');
+      const { error } = await db.from('seller_profiles').delete().eq('id', p.id);
+      return done(error);
+    }
+
+    case 'add_reminder': {
+      const { error } = await db.from('ai_reminders').upsert({
+        id: p.id,
+        seller_id: p.sellerId,
+        lead_name: p.leadName,
+        vehicle_title: p.vehicleTitle,
+        note: p.note,
+        remind_at: p.remindAt,
+        completed: p.completed ?? false,
+      });
+      return done(error);
+    }
+
+    case 'toggle_reminder': {
+      if (!p.id) return fail('Falta id.');
+      const { error } = await db
+        .from('ai_reminders')
+        .update({ completed: Boolean(p.completed) })
+        .eq('id', p.id);
+      return done(error);
+    }
+
+    case 'verify_pin': {
+      if (!p.pin) return fail('Falta pin.');
+      if (!p.sellerId) {
+        // PIN sin vendedor: válido si coincide con el de cualquier vendedor activo.
+        const { data, error } = await db
+          .from('seller_profiles')
+          .select('id')
+          .eq('pin', String(p.pin))
+          .eq('active', true)
+          .limit(1);
+        if (error) return fail(error.message, 500);
+        return NextResponse.json({ ok: true, valid: (data?.length ?? 0) > 0 });
+      }
+      const { data, error } = await db
+        .from('seller_profiles')
+        .select('pin')
+        .eq('id', p.sellerId)
+        .single();
+      if (error || !data?.pin) return NextResponse.json({ ok: true, valid: false });
+      return NextResponse.json({ ok: true, valid: String(data.pin) === String(p.pin) });
+    }
+
+    default:
+      return fail(`Acción desconocida: ${action}`);
+  }
+}

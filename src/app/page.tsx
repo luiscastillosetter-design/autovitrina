@@ -1,69 +1,433 @@
-import Image from "next/image";
+﻿'use client';
 
-export default function Home() {
+import React, { useState, useEffect } from 'react';
+import { useAutoVitrina } from '@/lib/store';
+import CatalogView from '@/components/CatalogView';
+import SellerDashboard from '@/components/SellerDashboard';
+import OwnerDashboard from '@/components/OwnerDashboard';
+import PublishVehicleModal from '@/components/PublishVehicleModal';
+import FinanciautoSuite from '@/components/FinanciautoSuite';
+import { siteConfig } from '@/config/site';
+import {
+  CarFront,
+  UserCheck,
+  KeyRound,
+  PlusCircle,
+  Bell,
+  X,
+  ShieldCheck,
+  Lock,
+  LogOut,
+  Wallet,
+} from 'lucide-react';
+
+type ActiveTab = 'vitrina' | 'vendedor' | 'dueno' | 'financiauto';
+
+const MASTER_PIN = '2026';
+const SESSION_KEY = 'autovitrina_agency_session';
+
+export default function HomePage() {
+  const { pushNotifications, dismissPushNotification, leads, testDrives, sellers } =
+    useAutoVitrina();
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('vitrina');
+  const [isPublishOpen, setIsPublishOpen] = useState(false);
+  const [referredSellerSlug, setReferredSellerSlug] = useState<string | null>(null);
+  const [isAuth, setIsAuth] = useState(false);
+  const [isPinOpen, setIsPinOpen] = useState(false);
+  const [pinValue, setPinValue] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinLoading, setPinLoading] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const sellerParam = params.get('v');
+      if (sellerParam) setReferredSellerSlug(sellerParam);
+      try {
+        if (sessionStorage.getItem(SESSION_KEY) === '1') setIsAuth(true);
+      } catch {
+        /* sessionStorage no disponible */
+      }
+    }
+  }, []);
+
+  const grantAccess = () => {
+    setIsAuth(true);
+    setIsPinOpen(false);
+    setPinValue('');
+    setPinError('');
+    try {
+      sessionStorage.setItem(SESSION_KEY, '1');
+    } catch {
+      /* ignorar */
+    }
+  };
+
+  const logout = () => {
+    setIsAuth(false);
+    setActiveTab('vitrina');
+    setIsPublishOpen(false);
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      /* ignorar */
+    }
+  };
+
+  const handleVerifyPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pin = pinValue.trim();
+    if (!pin) return;
+    setPinLoading(true);
+    setPinError('');
+    try {
+      const res = await fetch('/api/autovitrina', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'verify_pin', payload: { pin } }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.valid) {
+          grantAccess();
+          return;
+        }
+      }
+    } catch {
+      /* sin señal: respaldo offline */
+    } finally {
+      setPinLoading(false);
+    }
+    const offlineOk =
+      pin === MASTER_PIN ||
+      sellers.some((s) => (s.pin && s.pin === pin) || (s.pin_code && s.pin_code === pin));
+    if (offlineOk) grantAccess();
+    else setPinError('PIN incorrecto. Intenta de nuevo.');
+  };
+
+  const activeTestDrivesCount = testDrives.filter((t) => t.status === 'en_curso').length;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div className="w-full min-h-screen flex flex-col bg-[#090d16]">
+      {/* =====================================================================
+          NOTIFICACIONES PUSH NATIVAS FLOTANTES (EN VIVO PARA VENDEDOR Y DUEÑO)
+         ===================================================================== */}
+      {pushNotifications.length > 0 && (
+        <div className="fixed top-16 right-4 z-50 max-w-sm w-full space-y-2 pointer-events-none">
+          {pushNotifications.map((msg, idx) => (
+            <div
+              key={idx}
+              className="pointer-events-auto bg-slate-900/95 border-2 border-amber-400 text-white rounded-2xl p-3.5 shadow-2xl flex items-start justify-between gap-3 backdrop-blur-md animate-bounce"
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+              <div className="flex items-start gap-2.5">
+                <Bell className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 block">
+                    Notificación Push AutoVitrina
+                  </span>
+                  <p className="text-xs text-slate-100 mt-0.5">{msg}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissPushNotification(idx)}
+                className="text-slate-400 hover:text-white p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+      )}
+
+      {/* =====================================================================
+          HEADER SUPERIOR PANORÁMICO (PC PANTALLA COMPLETA + MÓVIL COMPACTO)
+         ===================================================================== */}
+      <header className="sticky top-0 z-40 w-full bg-slate-950/90 backdrop-blur-md border-b border-slate-800/90 px-4 md:px-12 lg:px-16 h-16 flex items-center">
+        <div className="w-full max-w-[1600px] mx-auto flex items-center justify-between gap-4">
+          {/* Identidad de Marca */}
+          <div
+            onClick={() => setActiveTab('vitrina')}
+            className="flex items-center gap-2.5 cursor-pointer"
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/20">
+              <CarFront className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-lg font-black tracking-tight text-white">
+                  Auto<span className="text-amber-400">Vitrina</span>
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900 text-emerald-400 border border-emerald-500/30">
+                  <ShieldCheck className="w-3 h-3" /> {siteConfig.alias}
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-400 hidden sm:block">
+                {siteConfig.defaultAgency.name} • {siteConfig.developer}
+              </p>
+            </div>
+          </div>
+
+          {/* Pestañas de Navegación en Ordenador (PC) */}
+          <nav className="hidden md:flex items-center gap-2 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setActiveTab('vitrina')}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition cursor-pointer ${
+                activeTab === 'vitrina'
+                  ? 'bg-amber-400 text-slate-950 shadow-md'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <CarFront className="w-4 h-4" />
+              <span>Vitrina Pública (Comprador)</span>
+            </button>
+
+            {isAuth && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('vendedor')}
+                  className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition cursor-pointer ${
+                    activeTab === 'vendedor'
+                      ? 'bg-emerald-500 text-slate-950 shadow-md'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <UserCheck className="w-4 h-4" />
+                  <span>Panel Vendedor + IA</span>
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-950 text-emerald-400">
+                    {leads.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('dueno')}
+                  className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition cursor-pointer ${
+                    activeTab === 'dueno'
+                      ? 'bg-blue-500 text-slate-950 shadow-md'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>Torre del Dueño</span>
+                  {activeTestDrivesCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-500 text-white">
+                      {activeTestDrivesCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('financiauto')}
+                  className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition cursor-pointer ${
+                    activeTab === 'financiauto'
+                      ? 'bg-violet-500 text-slate-950 shadow-md'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Wallet className="w-4 h-4" />
+                  <span>Financiauto</span>
+                </button>
+              </>
+            )}
+          </nav>
+
+          {/* Acciones derecha: Acceso Agencia / Publicar / Cerrar Sesión */}
+          <div className="flex items-center gap-2">
+            {isAuth ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsPublishOpen(true)}
+                  className="hidden md:flex bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs px-3.5 py-2.5 rounded-xl items-center gap-1.5 shadow-lg shadow-amber-500/15 transition cursor-pointer"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Publicar Auto</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="text-slate-300 hover:text-white border border-slate-700 text-xs font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Cerrar Sesión</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsPinOpen(true)}
+                className="text-slate-400 hover:text-amber-300 border border-slate-800 text-xs font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <span>Acceso Agencia 🔒</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* =====================================================================
+          VISTA ACTIVA (VITRINA / VENDEDOR / DUEÑO)
+         ===================================================================== */}
+      <div className="flex-1">
+        {activeTab === 'vitrina' && (
+          <CatalogView referredSellerSlug={referredSellerSlug} />
+        )}
+        {isAuth && activeTab === 'vendedor' && (
+          <SellerDashboard onOpenPublishModal={() => setIsPublishOpen(true)} />
+        )}
+        {isAuth && activeTab === 'dueno' && (
+          <OwnerDashboard onOpenPublishModal={() => setIsPublishOpen(true)} />
+        )}
+        {isAuth && activeTab === 'financiauto' && <FinanciautoSuite />}
+      </div>
+
+      {/* =====================================================================
+          BARRA INFERIOR NATIVA TIPO APP PARA CELULARES (md:hidden)
+         ===================================================================== */}
+      <nav
+        className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800 px-2 py-1.5 grid gap-1 ${
+          isAuth ? 'grid-cols-6' : 'grid-cols-2'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('vitrina')}
+          className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+            activeTab === 'vitrina' ? 'text-amber-400 bg-slate-900' : 'text-slate-400'
+          }`}
+        >
+          <CarFront className="w-5 h-5 mb-0.5" />
+          <span>Vitrina</span>
+        </button>
+
+        {!isAuth && (
+          <button
+            type="button"
+            onClick={() => setIsPinOpen(true)}
+            className="flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400 cursor-pointer"
+          >
+            <Lock className="w-5 h-5 mb-0.5" />
+            <span>Acceso Agencia 🔒</span>
+          </button>
+        )}
+
+        {isAuth && (
+        <>
+        <button
+          type="button"
+          onClick={() => setActiveTab('vendedor')}
+          className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+            activeTab === 'vendedor' ? 'text-emerald-400 bg-slate-900' : 'text-slate-400'
+          }`}
+        >
+          <UserCheck className="w-5 h-5 mb-0.5" />
+          <span>Vendedor IA</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('dueno')}
+          className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+            activeTab === 'dueno' ? 'text-blue-400 bg-slate-900' : 'text-slate-400'
+          }`}
+        >
+          <KeyRound className="w-5 h-5 mb-0.5" />
+          <span>Dueño</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('financiauto')}
+          className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+            activeTab === 'financiauto' ? 'text-violet-400 bg-slate-900' : 'text-slate-400'
+          }`}
+        >
+          <Wallet className="w-5 h-5 mb-0.5" />
+          <span>Financiauto</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsPublishOpen(true)}
+          className="flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-extrabold text-slate-950 bg-amber-400 cursor-pointer"
+        >
+          <PlusCircle className="w-5 h-5 mb-0.5" />
+          <span>Subir Auto</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={logout}
+          className="flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400 cursor-pointer"
+        >
+          <LogOut className="w-5 h-5 mb-0.5" />
+          <span>Salir</span>
+        </button>
+        </>
+        )}
+      </nav>
+
+      {/* MODAL DE PIN: ACCESO AGENCIA */}
+      {isPinOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleVerifyPin}
+            className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-400" /> Acceso Agencia
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPinOpen(false);
+                  setPinError('');
+                  setPinValue('');
+                }}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              value={pinValue}
+              onChange={(e) => setPinValue(e.target.value)}
+              placeholder="Ingresa tu PIN"
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white text-center tracking-widest outline-none focus:border-amber-400"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            {pinError && <p className="text-xs text-rose-400 text-center">{pinError}</p>}
+            <button
+              type="submit"
+              disabled={pinLoading}
+              className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-extrabold text-sm py-2.5 rounded-xl cursor-pointer"
+            >
+              {pinLoading ? 'Verificando...' : 'Entrar'}
+            </button>
+            <button
+              type="button"
+              onClick={grantAccess}
+              className="w-full bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold text-xs py-2.5 rounded-xl cursor-pointer"
+            >
+              Entrar con PIN Demo (2026)
+            </button>
+          </form>
         </div>
-      </main>
+      )}
+
+      {/* MODAL DE PUBLICACIÓN DE VEHÍCULOS CON COMPRESOR WEBP */}
+      <PublishVehicleModal
+        isOpen={isPublishOpen}
+        onClose={() => setIsPublishOpen(false)}
+      />
     </div>
   );
 }
