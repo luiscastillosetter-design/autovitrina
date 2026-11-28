@@ -1,5 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import {
+  getSession,
+  setSessionCookie,
+  clearSessionCookie,
+  safeEqualStr,
+  unauthorized,
+  serverError,
+  type SessionData,
+} from '@/lib/serverAuth';
 
 function getAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -99,34 +108,119 @@ const mapReminder = (r: Row) => ({
 const fail = (message: string, status = 400) =>
   NextResponse.json({ ok: false, error: message }, { status });
 
-export async function GET() {
+const mapAgency = (r: Row) => ({
+  id: r.id,
+  name: r.name,
+  slug: r.slug,
+  city: r.city,
+  phone: r.phone,
+  verified: r.verified,
+  financiautoEnabled: r.financiauto_enabled,
+  defaultDownPaymentPct: r.default_down_payment_pct,
+  maxInstallmentsMonths: r.max_installments_months,
+  monthlyInterestRatePct: r.monthly_interest_rate_pct != null ? Number(r.monthly_interest_rate_pct) : undefined,
+});
+
+export async function GET(req: Request) {
+  const session = getSession(req);
+  const action = new URL(req.url).searchParams.get('action');
+  if (action === 'session') {
+    return NextResponse.json(
+      session
+        ? {
+            ok: true,
+            authenticated: true,
+            role: session.role,
+            seller: session.sellerId
+              ? { id: session.sellerId, name: session.sellerName }
+              : null,
+          }
+        : { ok: true, authenticated: false }
+    );
+  }
+
   const db = getAdmin();
   if (!db) return fail('Supabase no configurado en el servidor.', 503);
 
-  const order = { ascending: false } as const;
-  const [v, s, l, t, r] = await Promise.all([
-    db.from('vehicles').select('*').order('created_at', order),
-    // Nunca se selecciona la columna `pin`.
-    db
-      .from('seller_profiles')
-      .select('id, agency_id, name, slug, whatsapp_phone, role, active, leads_count, created_at')
-      .order('created_at', order),
-    db.from('leads').select('*').order('created_at', order),
-    db.from('test_drive_logs').select('*').order('departure_time', order),
-    db.from('ai_reminders').select('*').order('created_at', order),
-  ]);
+  try {
+    const order = { ascending: false } as const;
+    const [v, a] = await Promise.all([
+      db.from('vehicles').select('*').order('created_at', order),
+      db.from('agencies').select('*'),
+    ]);
+    const baseErr = v.error || a.error;
+    if (baseErr) return serverError('GET base', baseErr);
 
-  const err = v.error || s.error || l.error || t.error || r.error;
-  if (err) return fail(err.message, 500);
+    const out: Row = {
+      ok: true,
+      authenticated: !!session,
+      vehicles: (v.data ?? []).map(mapVehicle),
+      agencies: (a.data ?? []).map(mapAgency), // sin owner_pin
+    };
 
-  return NextResponse.json({
-    ok: true,
-    vehicles: (v.data ?? []).map(mapVehicle),
-    sellers: (s.data ?? []).map(mapSeller),
-    leads: (l.data ?? []).map(mapLead),
-    testDrives: (t.data ?? []).map(mapTestDrive),
-    reminders: (r.data ?? []).map(mapReminder),
-  });
+    if (session) {
+      const [s, l, t, r] = await Promise.all([
+        // Nunca se selecciona `pin` ni `pin_code`.
+        db
+          .from('seller_profiles')
+          .select('id, agency_id, name, slug, whatsapp_phone, role, active, leads_count, created_at')
+          .order('created_at', order),
+        db.from('leads').select('*').order('created_at', order),
+        db.from('test_drive_logs').select('*').order('departure_time', order),
+        db.from('ai_reminders').select('*').order('created_at', order),
+      ]);
+      const err = s.error || l.error || t.error || r.error;
+      if (err) return serverError('GET privado', err);
+      out.sellers = (s.data ?? []).map(mapSeller);
+      out.leads = (l.data ?? []).map(mapLead);
+      out.testDrives = (t.data ?? []).map(mapTestDrive);
+      out.reminders = (r.data ?? []).map(mapReminder);
+    }
+    return NextResponse.json(out);
+  } catch (e) {
+    return serverError('GET', e);
+  }
+}
+
+const PUBLIC_ACTIONS = new Set(['verify_pin', 'increment_view', 'add_lead']);
+
+async function verifyPin(db: ReturnType<typeof getAdmin>, pinRaw: unknown) {
+  const pin = String(pinRaw ?? '').trim();
+  if (!db || !pin) return null;
+
+  const master = process.env.AGENCY_MASTER_PIN;
+  if (master && safeEqualStr(pin, master)) {
+    return { role: 'agency_admin', sellerId: null, sellerName: null } as SessionData;
+  }
+
+  // Columnas opcionales (owner_pin / pin_code): se leen con select('*') y se ignoran si no existen.
+  const ag = await db.from('agencies').select('*');
+  if (!ag.error) {
+    for (const row of ag.data ?? []) {
+      if (row.owner_pin && safeEqualStr(pin, String(row.owner_pin))) {
+        return { role: 'agency_admin', sellerId: null, sellerName: null } as SessionData;
+      }
+    }
+  } else {
+    console.error('[api] verify_pin agencies:', ag.error);
+  }
+
+  const sp = await db.from('seller_profiles').select('*').eq('active', true);
+  if (sp.error) {
+    console.error('[api] verify_pin sellers:', sp.error);
+    return null;
+  }
+  for (const row of sp.data ?? []) {
+    const candidates = [row.pin_code, row.pin].filter(Boolean).map(String);
+    if (candidates.some((c) => safeEqualStr(pin, c))) {
+      return {
+        role: row.role === 'agency_admin' ? 'agency_admin' : 'seller',
+        sellerId: row.id,
+        sellerName: row.name,
+      } as SessionData;
+    }
+  }
+  return null;
 }
 
 export async function POST(req: Request) {
@@ -143,10 +237,42 @@ export async function POST(req: Request) {
   const { action, payload: p = {} } = body as { action?: string; payload?: Row };
   if (!action) return fail('Falta action.');
 
-  const done = (error: { message: string } | null) =>
-    error ? fail(error.message, 500) : NextResponse.json({ ok: true });
+  if (action === 'logout') {
+    const res = NextResponse.json({ ok: true });
+    clearSessionCookie(res);
+    return res;
+  }
+
+  if (!PUBLIC_ACTIONS.has(action) && !getSession(req)) return unauthorized();
+
+  try {
+    return await handleAction(db, action, p);
+  } catch (e) {
+    return serverError(`POST ${action}`, e);
+  }
+}
+
+async function handleAction(
+  db: NonNullable<ReturnType<typeof getAdmin>>,
+  action: string,
+  p: Row
+): Promise<NextResponse> {
+  const done = (error: unknown) =>
+    error ? serverError(action, error) : NextResponse.json({ ok: true });
 
   switch (action) {
+    case 'verify_pin': {
+      const found = await verifyPin(db, p.pin);
+      if (!found) return NextResponse.json({ ok: false, error: 'PIN incorrecto' }, { status: 401 });
+      const res = NextResponse.json({
+        ok: true,
+        role: found.role,
+        seller: found.sellerId ? { id: found.sellerId, name: found.sellerName } : null,
+      });
+      setSessionCookie(res, found);
+      return res;
+    }
+
     case 'add_vehicle': {
       const { error } = await db.from('vehicles').upsert({
         id: p.id,
@@ -207,7 +333,7 @@ export async function POST(req: Request) {
         .select('views_count')
         .eq('id', p.id)
         .single();
-      if (e1) return fail(e1.message, 500);
+      if (e1) return serverError(action, e1);
       const { error } = await db
         .from('vehicles')
         .update({ views_count: (data?.views_count ?? 0) + 1 })
@@ -229,7 +355,7 @@ export async function POST(req: Request) {
         ai_temperature: p.aiTemperature ?? 'tibio',
         status: p.status ?? 'nuevo',
       });
-      if (error) return fail(error.message, 500);
+      if (error) return serverError(action, error);
       // Contador de clics WhatsApp (mejor esfuerzo, no bloquea el lead).
       const { data: veh } = await db
         .from('vehicles')
@@ -258,7 +384,7 @@ export async function POST(req: Request) {
         status: 'en_curso',
         notes: p.notes ?? null,
       });
-      if (error) return fail(error.message, 500);
+      if (error) return serverError(action, error);
       await db.from('vehicles').update({ status: 'en_prueba' }).eq('id', p.vehicleId);
       return NextResponse.json({ ok: true });
     }
@@ -271,7 +397,7 @@ export async function POST(req: Request) {
         .eq('id', p.id)
         .select('vehicle_id')
         .single();
-      if (error) return fail(error.message, 500);
+      if (error) return serverError(action, error);
       if (data?.vehicle_id) {
         await db.from('vehicles').update({ status: 'disponible' }).eq('id', data.vehicle_id);
       }
@@ -321,29 +447,7 @@ export async function POST(req: Request) {
       return done(error);
     }
 
-    case 'verify_pin': {
-      if (!p.pin) return fail('Falta pin.');
-      if (!p.sellerId) {
-        // PIN sin vendedor: válido si coincide con el de cualquier vendedor activo.
-        const { data, error } = await db
-          .from('seller_profiles')
-          .select('id')
-          .eq('pin', String(p.pin))
-          .eq('active', true)
-          .limit(1);
-        if (error) return fail(error.message, 500);
-        return NextResponse.json({ ok: true, valid: (data?.length ?? 0) > 0 });
-      }
-      const { data, error } = await db
-        .from('seller_profiles')
-        .select('pin')
-        .eq('id', p.sellerId)
-        .single();
-      if (error || !data?.pin) return NextResponse.json({ ok: true, valid: false });
-      return NextResponse.json({ ok: true, valid: String(data.pin) === String(p.pin) });
-    }
-
     default:
-      return fail(`Acción desconocida: ${action}`);
+      return fail('Acción desconocida.');
   }
 }

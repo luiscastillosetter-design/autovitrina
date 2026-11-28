@@ -41,7 +41,7 @@ const INITIAL_SELLERS: SellerProfile[] = [
     agencyId: siteConfig.defaultAgency.id,
     name: 'Luis Castillo (Director / Admin)',
     slug: 'luis',
-    whatsappPhone: '584125550101',
+    whatsappPhone: '584120147392',
     role: 'agency_admin',
     active: true,
     leadsCount: 8,
@@ -51,7 +51,7 @@ const INITIAL_SELLERS: SellerProfile[] = [
     agencyId: siteConfig.defaultAgency.id,
     name: 'Carlos Mendoza (Ejecutivo Senior)',
     slug: 'carlos',
-    whatsappPhone: '584145550202',
+    whatsappPhone: '584144826105',
     role: 'seller',
     active: true,
     leadsCount: 5,
@@ -61,7 +61,7 @@ const INITIAL_SELLERS: SellerProfile[] = [
     agencyId: siteConfig.defaultAgency.id,
     name: 'Mariana Gómez (Asesora Comercial)',
     slug: 'mariana',
-    whatsappPhone: '584245550303',
+    whatsappPhone: '584243918274',
     role: 'seller',
     active: true,
     leadsCount: 4,
@@ -260,7 +260,7 @@ const INITIAL_TEST_DRIVES: TestDriveLog[] = [
     sellerName: 'Mariana Gómez',
     clientName: 'José Gregorio Morales',
     clientCedula: 'V-16.482.910',
-    clientPhone: '0414-5559988',
+    clientPhone: '0414-3918264',
     departureTime: '2026-11-07 03:20 PM',
     status: 'en_curso',
     notes: 'Salió a vuelta de prueba por la Av. Los Pioneros con su mecánico de confianza.',
@@ -431,9 +431,11 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
       if (!data?.ok || !data.vehicles?.length) return; // BD vacía: se conservan datos semilla/caché
       setVehicles(data.vehicles);
       if (data.sellers?.length) setSellers(data.sellers);
-      setTestDrives(data.testDrives ?? []);
-      setLeads(data.leads ?? []);
-      setReminders(data.reminders ?? []);
+      if (data.authenticated) {
+        setTestDrives(data.testDrives ?? []);
+        setLeads(data.leads ?? []);
+        setReminders(data.reminders ?? []);
+      }
     } catch {
       /* offline: la app sigue con la caché local */
     }
@@ -445,9 +447,11 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
     const timer = setInterval(() => void refreshFromServer(), 20000);
     const onOnline = () => void refreshFromServer();
     window.addEventListener('online', onOnline);
+    window.addEventListener('av-auth-changed', onOnline);
     return () => {
       clearInterval(timer);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('av-auth-changed', onOnline);
     };
   }, [hydrated, refreshFromServer]);
 
@@ -592,7 +596,9 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
       leadsCount: 0,
       pin: pin.trim(),
     };
-    setSellers((prev) => [...prev, seller]);
+    const { pin: _pin, ...publicSeller } = seller;
+    void _pin;
+    setSellers((prev) => [...prev, publicSeller]);
     syncRemote('add_seller', { ...seller });
     return { ok: true };
   };

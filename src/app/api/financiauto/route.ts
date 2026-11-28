@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getSession, unauthorized, serverError } from '@/lib/serverAuth';
 
 function getAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -10,6 +11,8 @@ function getAdmin() {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
+
+const PAYMENT_METHODS = ['Zelle', 'Binance Pay', 'Efectivo USD', 'Transferencia'];
 
 const num = (v: unknown) => (v == null ? 0 : Number(v));
 
@@ -32,6 +35,11 @@ const mapContract = (r: Row) => ({
   guarantorPhone: r.guarantor_phone ?? '',
   aiRiskVerdict: r.ai_risk_verdict ?? '',
   gpsDeviceId: r.gps_device_id ?? '',
+  bodySerial: r.body_serial ?? '',
+  engineSerial: r.engine_serial ?? '',
+  fullPlate: r.full_plate ?? '',
+  gpsImei: r.gps_imei ?? '',
+  guarantorIncomeUsd: num(r.guarantor_income_usd),
   gpsStatus: r.gps_status,
   vaultKeyStored: !!r.vault_key_stored,
   vaultTitleStored: !!r.vault_title_stored,
@@ -55,7 +63,16 @@ const mapPayment = (r: Row) => ({
   createdAt: r.created_at,
 });
 
-export async function GET() {
+export async function GET(req: Request) {
+  if (!getSession(req)) return unauthorized();
+  try {
+    return await handleGet();
+  } catch (e) {
+    return serverError('financiauto GET', e);
+  }
+}
+
+async function handleGet() {
   const db = getAdmin();
   if (!db) {
     return NextResponse.json({ ok: false, error: 'Supabase no configurado.' }, { status: 503 });
@@ -65,10 +82,7 @@ export async function GET() {
     db.from('financiauto_payments').select('*').order('created_at', { ascending: false }),
   ]);
   if (c.error || p.error) {
-    return NextResponse.json(
-      { ok: false, error: (c.error ?? p.error)?.message },
-      { status: 500 }
-    );
+    return serverError('financiauto GET', c.error ?? p.error);
   }
   return NextResponse.json({
     ok: true,
@@ -78,6 +92,15 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  if (!getSession(req)) return unauthorized();
+  try {
+    return await handlePost(req);
+  } catch (e) {
+    return serverError('financiauto POST', e);
+  }
+}
+
+async function handlePost(req: Request) {
   const db = getAdmin();
   if (!db) {
     return NextResponse.json({ ok: false, error: 'Supabase no configurado.' }, { status: 503 });
@@ -87,7 +110,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: 'Petición inválida.' }, { status: 400 });
   }
   const { action, payload: p } = body;
-  let error: { message: string } | null = null;
+  let error: unknown = null;
 
   switch (action) {
     case 'create_contract':
@@ -110,6 +133,11 @@ export async function POST(req: Request) {
         guarantor_phone: p.guarantorPhone,
         ai_risk_verdict: p.aiRiskVerdict,
         gps_device_id: p.gpsDeviceId,
+        body_serial: p.bodySerial ?? '',
+        engine_serial: p.engineSerial ?? '',
+        full_plate: p.fullPlate ?? '',
+        gps_imei: p.gpsImei ?? '',
+        guarantor_income_usd: p.guarantorIncomeUsd ?? 0,
         gps_status: p.gpsStatus ?? 'activo',
         vault_key_stored: !!p.vaultKeyStored,
         vault_title_stored: !!p.vaultTitleStored,
@@ -151,13 +179,39 @@ export async function POST(req: Request) {
         .eq('id', p.id));
       break;
     case 'add_payment': {
+      const ref = String(p.referenceCode ?? '').trim();
+      if (!ref) {
+        return NextResponse.json(
+          { ok: false, error: 'El número de referencia es obligatorio.' },
+          { status: 400 }
+        );
+      }
+      if (!PAYMENT_METHODS.includes(p.paymentMethod)) {
+        return NextResponse.json({ ok: false, error: 'Método de pago inválido.' }, { status: 400 });
+      }
+      const dup = await db
+        .from('financiauto_payments')
+        .select('id')
+        .ilike('reference_code', ref.replace(/[\\%_]/g, '\\$&'))
+        .neq('id', p.id)
+        .limit(1);
+      if (dup.error) {
+        error = dup.error;
+        break;
+      }
+      if ((dup.data ?? []).length > 0) {
+        return NextResponse.json(
+          { ok: false, error: `La referencia ${ref} ya fue registrada en otra cuota.` },
+          { status: 409 }
+        );
+      }
       const ins = await db.from('financiauto_payments').upsert({
         id: p.id,
         contract_id: p.contractId,
         installment_number: p.installmentNumber,
         amount_usd: p.amountUsd,
         payment_method: p.paymentMethod,
-        reference_code: p.referenceCode,
+        reference_code: ref,
         proof_url: p.proofUrl || null,
         status: 'confirmado',
       });
@@ -175,6 +229,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'Acción desconocida.' }, { status: 400 });
   }
 
-  if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+  if (error) return serverError('financiauto POST', error);
   return NextResponse.json({ ok: true });
 }

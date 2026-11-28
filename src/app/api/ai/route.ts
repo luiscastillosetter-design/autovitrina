@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { calculateFinanciautoQuote } from '@/lib/mediaOptimizer';
+import { getSession, unauthorized } from '@/lib/serverAuth';
 
 interface VehicleInput {
   title?: string;
@@ -14,7 +15,13 @@ interface VehicleInput {
 }
 
 interface AiBody {
-  mode?: 'sales_pitch' | 'parse_reminder';
+  mode?: 'sales_pitch' | 'parse_reminder' | 'credit_scoring';
+  income?: number;
+  monthlyInstallmentUsd?: number;
+  guarantorIncomeUsd?: number;
+  hasGuarantor?: boolean;
+  financedUsd?: number;
+  months?: number;
   vehicle?: VehicleInput;
   question?: string;
   text?: string;
@@ -217,7 +224,71 @@ async function handleParseReminder(body: AiBody) {
   return { ok: true, provider: 'local', reminder: localParse(text, titles) };
 }
 
+// ---------- CREDIT SCORING ----------
+
+type CreditVerdict = 'VERDE' | 'AMARILLO' | 'ROJO';
+
+function localCredit(
+  income: number,
+  installment: number,
+  guarantorIncome: number,
+  hasGuarantor: boolean
+): { verdict: CreditVerdict; analysis: string } {
+  const ratio = income > 0 ? (installment / income) * 100 : 999;
+  const combined = income + (hasGuarantor ? guarantorIncome * 0.5 : 0);
+  const coverRatio = combined > 0 ? (installment / combined) * 100 : 999;
+  let verdict: CreditVerdict = 'ROJO';
+  if (ratio <= 30 && hasGuarantor) verdict = 'VERDE';
+  else if (ratio <= 30 || (ratio <= 45 && hasGuarantor) || (hasGuarantor && coverRatio <= 30))
+    verdict = 'AMARILLO';
+  const analysis = `Cuota/ingreso del comprador: ${ratio > 900 ? 'sin ingreso declarado' : ratio.toFixed(1) + '%'}. ${
+    hasGuarantor
+      ? `Fiador solidario presente${guarantorIncome > 0 ? ` (ingreso $${guarantorIncome}), cobertura combinada ${coverRatio.toFixed(1)}%` : ' sin ingreso verificado'}.`
+      : 'Sin fiador solidario.'
+  } Análisis matemático local.`;
+  return { verdict, analysis };
+}
+
+async function handleCreditScoring(body: AiBody) {
+  const income = Number(body.income) || 0;
+  const installment = Number(body.monthlyInstallmentUsd) || 0;
+  const guarantorIncome = Number(body.guarantorIncomeUsd) || 0;
+  const hasGuarantor = !!body.hasGuarantor;
+  if (income <= 0 || installment <= 0) {
+    return { ok: false, error: 'Ingreso y cuota son obligatorios.' };
+  }
+  const local = localCredit(income, installment, guarantorIncome, hasGuarantor);
+
+  const system =
+    'Eres analista de riesgo crediticio para ventas de autos con reserva de dominio en Venezuela. Evalúa capacidad de pago con: cuota/ingreso del comprador (<=30% sano, 30-45% condicionado, >45% alto riesgo) y respaldo del fiador solidario. Responde SOLO JSON válido sin markdown: {"verdict":"VERDE"|"AMARILLO"|"ROJO","analysis":"máx. 40 palabras en español"}.';
+  const user = `Ingreso mensual comprador: $${income}. Cuota mensual: $${installment}. Saldo financiado: $${Number(body.financedUsd) || 0}. Plazo: ${Number(body.months) || 0} meses. Fiador solidario: ${hasGuarantor ? `SÍ, ingreso $${guarantorIncome || 'no declarado'}` : 'NO'}.`;
+
+  const ai = await askAi(
+    [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    true
+  );
+  if (ai) {
+    try {
+      const raw = ai.text.replace(/```json|```/g, '').trim();
+      const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+      const v = String(parsed?.verdict).toUpperCase();
+      if ((v === 'VERDE' || v === 'AMARILLO' || v === 'ROJO') && parsed?.analysis) {
+        // Salvaguarda: la IA no puede dar VERDE si el respaldo matemático dice ROJO
+        const verdict: CreditVerdict = local.verdict === 'ROJO' && v === 'VERDE' ? 'AMARILLO' : v;
+        return { ok: true, provider: ai.provider, verdict, analysis: String(parsed.analysis) };
+      }
+    } catch {
+      /* JSON inválido: respaldo local */
+    }
+  }
+  return { ok: true, provider: 'local', ...local };
+}
+
 export async function POST(req: Request) {
+  if (!getSession(req)) return unauthorized();
   let body: AiBody;
   try {
     body = (await req.json()) as AiBody;
@@ -228,6 +299,10 @@ export async function POST(req: Request) {
   if (body.mode === 'sales_pitch') return NextResponse.json(await handleSalesPitch(body));
   if (body.mode === 'parse_reminder') {
     const result = await handleParseReminder(body);
+    return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+  }
+  if (body.mode === 'credit_scoring') {
+    const result = await handleCreditScoring(body);
     return NextResponse.json(result, { status: result.ok ? 200 : 400 });
   }
   return NextResponse.json({ ok: false, error: 'mode no soportado' }, { status: 400 });

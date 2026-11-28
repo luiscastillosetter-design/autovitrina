@@ -11,7 +11,6 @@
     phone: "584120000000",
     verified: true,
     logoUrl: "",
-    bcvRate: 65.50,
     financiautoEnabled: true,
     defaultDownPaymentPct: 50,
     maxInstallmentsMonths: 12,

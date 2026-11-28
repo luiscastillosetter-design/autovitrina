@@ -35,6 +35,11 @@ interface Contract {
   guarantorPhone: string;
   aiRiskVerdict: string;
   gpsDeviceId: string;
+  bodySerial: string;
+  engineSerial: string;
+  fullPlate: string;
+  gpsImei: string;
+  guarantorIncomeUsd: number;
   gpsStatus: 'activo' | 'inmovilizado';
   vaultKeyStored: boolean;
   vaultTitleStored: boolean;
@@ -69,36 +74,7 @@ type InnerTab = 'evaluador' | 'legal' | 'torre' | 'inversores';
 const API = '/api/financiauto';
 const CACHE_KEY = 'financiauto_cache_v1';
 const OUTBOX_KEY = 'financiauto_outbox_v1';
-
-const DEMO_CONTRACT: Contract = {
-  id: 'fin-demo-001',
-  vehicleId: 'veh-01',
-  vehicleTitle: 'Toyota Corolla XEi 1.8 Automático (2014)',
-  vehiclePlate: '482A',
-  totalPriceUsd: 11800,
-  downPaymentUsd: 5900,
-  financedBalanceUsd: 5900,
-  months: 12,
-  monthlyInstallmentUsd: 540,
-  buyerName: 'Juan Pérez',
-  buyerCedula: 'V-18.245.331',
-  buyerPhone: '0412-8884422',
-  buyerIncomeUsd: 1800,
-  guarantorName: 'María Pérez',
-  guarantorCedula: 'V-9.870.221',
-  guarantorPhone: '0424-5557788',
-  aiRiskVerdict: 'VERDE Aprobado',
-  gpsDeviceId: 'GPS-TRK-0042',
-  gpsStatus: 'activo',
-  vaultKeyStored: true,
-  vaultTitleStored: true,
-  paidInstallments: 3,
-  investorName: 'Inversionista Local Demo',
-  investorCapitalUsd: 5900,
-  investorSharePct: 60,
-  status: 'activo',
-  createdAt: '2026-08-01T12:00:00Z',
-};
+const PAY_METHODS = ['Zelle', 'Binance Pay', 'Efectivo USD', 'Transferencia'];
 
 const readOutbox = (): OutboxItem[] => {
   try {
@@ -168,11 +144,11 @@ const cardCls = 'bg-slate-900 border border-slate-800 rounded-2xl p-4';
 export default function FinanciautoSuite() {
   const { vehicles } = useAutoVitrina();
   const [tab, setTab] = useState<InnerTab>('evaluador');
-  const [contracts, setContracts] = useState<Contract[]>([DEMO_CONTRACT]);
+  const [contracts, setContracts] = useState<Contract[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
-  const [selectedId, setSelectedId] = useState<string>(DEMO_CONTRACT.id);
+  const [selectedId, setSelectedId] = useState<string>('');
 
   /* ---- Sincronización Offline-First ---- */
   useEffect(() => {
@@ -234,8 +210,8 @@ export default function FinanciautoSuite() {
       }
       const data = await res.json();
       setOnline(true);
-      if (!data?.ok || !data.contracts?.length) return;
-      setContracts(data.contracts);
+      if (!data?.ok) return;
+      setContracts(data.contracts ?? []);
       setPayments(data.payments ?? []);
     } catch {
       setOnline(false);
@@ -303,7 +279,29 @@ export default function FinanciautoSuite() {
     });
   };
 
-  const addPayment = (p: Payment) => {
+  const addPayment = async (p: Payment): Promise<{ ok: boolean; error?: string }> => {
+    const refKey = p.referenceCode.trim().toLowerCase();
+    if (!refKey) return { ok: false, error: 'El número de referencia es obligatorio.' };
+    if (payments.some((x) => x.referenceCode.trim().toLowerCase() === refKey)) {
+      return { ok: false, error: `La referencia ${p.referenceCode} ya fue registrada en otra cuota.` };
+    }
+    // Validación contra el servidor antes de confirmar el abono
+    let queued = false;
+    try {
+      const res = await fetch(API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'add_payment', payload: { ...p } }),
+      });
+      if (res.status === 409 || res.status === 400) {
+        const data = await res.json().catch(() => null);
+        return { ok: false, error: data?.error ?? 'Pago rechazado por el servidor.' };
+      }
+      if (!res.ok) queued = true;
+    } catch {
+      queued = true; // sin señal: se encola y se valida al sincronizar
+    }
+    if (queued) send('add_payment', { ...p });
     setPayments((prev) => [p, ...prev]);
     setContracts((prev) =>
       prev.map((x) =>
@@ -316,7 +314,7 @@ export default function FinanciautoSuite() {
           : x
       )
     );
-    send('add_payment', { ...p });
+    return { ok: true };
   };
 
   const selected = contracts.find((c) => c.id === selectedId) ?? contracts[0];
@@ -398,7 +396,7 @@ export default function FinanciautoSuite() {
       )}
       {tab === 'inversores' && selected && <Inversores c={selected} onSave={setInvestor} />}
       {tab !== 'evaluador' && !selected && (
-        <p className="text-sm text-slate-400">No hay contratos. Crea uno en la pestaña 1.</p>
+        <p className="text-sm text-slate-400">No hay expedientes activos registrados todavía</p>
       )}
     </section>
   );
@@ -421,6 +419,10 @@ function Evaluador({
   const [buyer, setBuyer] = useState({ name: '', cedula: '', phone: '', income: '' });
   const [guar, setGuar] = useState({ name: '', cedula: '', phone: '' });
   const [msg, setMsg] = useState('');
+  const [guarIncome, setGuarIncome] = useState('');
+  const [legal, setLegal] = useState({ bodySerial: '', engineSerial: '', fullPlate: '', gpsImei: '' });
+  const [ai, setAi] = useState<{ sig: string; verdict: string; analysis: string; provider: string } | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
 
   const vehicle = candidates.find((v) => v.id === vehicleId) ?? candidates[0];
   const price = vehicle?.priceUsd ?? 0;
@@ -433,17 +435,72 @@ function Evaluador({
   );
   const income = Number(buyer.income) || 0;
   const hasGuar = !!(guar.name.trim() && guar.cedula.trim() && guar.phone.trim());
-  const verdict = useMemo(
+  const gIncome = Number(guarIncome) || 0;
+  const sig = `${installment}|${income}|${hasGuar}|${gIncome}|${financed}|${months}`;
+  const localVerdict = useMemo(
     () => evaluateRisk(installment, income, hasGuar),
     [installment, income, hasGuar]
   );
+  // Si hay dictamen de IA vigente para estos datos, prevalece sobre el cálculo local
+  const verdict: Verdict = useMemo(() => {
+    if (!ai || ai.sig !== sig) return localVerdict;
+    const map: Record<string, { label: string; color: string }> = {
+      VERDE: { label: 'VERDE Aprobado', color: 'emerald' },
+      AMARILLO: { label: 'AMARILLO Condicionado', color: 'amber' },
+      ROJO: { label: 'ROJO Alto Riesgo', color: 'rose' },
+    };
+    return { ...localVerdict, ...map[ai.verdict], note: ai.analysis };
+  }, [ai, sig, localVerdict]);
 
-  const approve = () => {
+  const analyze = async (): Promise<typeof ai> => {
+    if (income <= 0 || installment <= 0) {
+      setMsg('Indica el ingreso mensual para analizar con IA.');
+      return null;
+    }
+    setAnalyzing(true);
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'credit_scoring',
+          income,
+          monthlyInstallmentUsd: installment,
+          financedUsd: financed,
+          months,
+          hasGuarantor: hasGuar,
+          guarantorIncomeUsd: gIncome,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) throw new Error('fail');
+      const result = { sig, verdict: data.verdict, analysis: data.analysis, provider: data.provider };
+      setAi(result);
+      setMsg('');
+      return result;
+    } catch {
+      setMsg('No se pudo contactar al analista IA; se usa el cálculo local.');
+      return null;
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const approve = async () => {
     if (!vehicle) return setMsg('Selecciona un vehículo.');
     if (!buyer.name.trim() || !buyer.cedula.trim() || !buyer.phone.trim() || income <= 0) {
       return setMsg('Completa los datos del comprador (incluye ingreso mensual).');
     }
-    if (verdict.color === 'rose') {
+    if (
+      !legal.bodySerial.trim() ||
+      !legal.engineSerial.trim() ||
+      !legal.fullPlate.trim() ||
+      !legal.gpsImei.trim()
+    ) {
+      return setMsg('Completa Serial de Carrocería, Serial de Motor, Placa completa e IMEI del GPS.');
+    }
+    const fresh = ai && ai.sig === sig ? ai : await analyze();
+    if (fresh?.verdict === 'ROJO' || (!fresh && verdict.color === 'rose')) {
       return setMsg('Dictamen ROJO: ajusta inicial/cuotas o ingreso antes de aprobar.');
     }
     if (!hasGuar) return setMsg('Se requiere Fiador Solidario completo para formalizar.');
@@ -464,8 +521,17 @@ function Evaluador({
       guarantorName: guar.name.trim(),
       guarantorCedula: guar.cedula.trim(),
       guarantorPhone: guar.phone.trim(),
-      aiRiskVerdict: verdict.label,
-      gpsDeviceId: `GPS-${Math.floor(1000 + Math.random() * 9000)}`,
+      aiRiskVerdict: fresh
+        ? { VERDE: 'VERDE Aprobado', AMARILLO: 'AMARILLO Condicionado', ROJO: 'ROJO Alto Riesgo' }[
+            fresh.verdict
+          ] ?? verdict.label
+        : verdict.label,
+      gpsDeviceId: legal.gpsImei.trim(),
+      bodySerial: legal.bodySerial.trim().toUpperCase(),
+      engineSerial: legal.engineSerial.trim().toUpperCase(),
+      fullPlate: legal.fullPlate.trim().toUpperCase(),
+      gpsImei: legal.gpsImei.trim(),
+      guarantorIncomeUsd: gIncome,
       gpsStatus: 'activo',
       vaultKeyStored: false,
       vaultTitleStored: false,
@@ -568,18 +634,49 @@ function Evaluador({
             onChange={(e) => setGuar({ ...guar, phone: e.target.value })} />
         </div>
 
+        <input className={inputCls} placeholder="Ingreso mensual del fiador (USD, opcional)" inputMode="decimal"
+          value={guarIncome} onChange={(e) => setGuarIncome(e.target.value)} />
+
+        <h2 className="font-extrabold text-sm text-amber-400 pt-1">Datos del bien (contrato notarial)</h2>
+        <div className="grid sm:grid-cols-2 gap-2">
+          <input className={inputCls} placeholder="Serial de Carrocería" value={legal.bodySerial}
+            onChange={(e) => setLegal({ ...legal, bodySerial: e.target.value })} />
+          <input className={inputCls} placeholder="Serial de Motor" value={legal.engineSerial}
+            onChange={(e) => setLegal({ ...legal, engineSerial: e.target.value })} />
+          <input className={inputCls} placeholder="Placa completa (AB123CD)" value={legal.fullPlate}
+            onChange={(e) => setLegal({ ...legal, fullPlate: e.target.value })} />
+          <input className={inputCls} placeholder="IMEI / Serial del GPS" value={legal.gpsImei}
+            onChange={(e) => setLegal({ ...legal, gpsImei: e.target.value })} />
+        </div>
+
         <div className={`border rounded-xl p-3 ${colorClasses[verdict.color]}`}>
-          <p className="font-black text-sm">🚦 {verdict.label}</p>
+          <p className="font-black text-sm">
+            🚦 {verdict.label}
+            {ai && ai.sig === sig && (
+              <span className="ml-2 text-[10px] font-bold opacity-80">
+                IA ({ai.provider})
+              </span>
+            )}
+          </p>
           <p className="text-xs mt-0.5">
             Ratio cuota/ingreso: {income > 0 ? `${verdict.ratio.toFixed(1)}%` : 'sin ingreso declarado'}
           </p>
           <p className="text-[11px] mt-0.5 opacity-90">{verdict.note}</p>
         </div>
+        <button
+          type="button"
+          onClick={() => void analyze()}
+          disabled={analyzing}
+          className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-amber-300 font-extrabold text-xs py-2.5 rounded-xl cursor-pointer"
+        >
+          {analyzing ? 'Analizando riesgo...' : '🤖 Evaluar riesgo con IA'}
+        </button>
 
         {msg && <p className="text-xs text-rose-400">{msg}</p>}
         <button
           type="button"
-          onClick={approve}
+          onClick={() => void approve()}
+          disabled={analyzing}
           className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm py-3 rounded-xl cursor-pointer"
         >
           Aprobar y crear Contrato Activo (1 clic)
@@ -601,6 +698,7 @@ function LegalDocs({ c }: { c: Contract }) {
   const [km, setKm] = useState(String(veh?.mileageKm ?? ''));
   const agency = siteConfig.defaultAgency.name;
   const ciudad = veh?.location ?? 'Guanare, estado Portuguesa';
+  const plate = c.fullPlate || `*${c.vehiclePlate}`;
 
   const docCls =
     'bg-white text-slate-900 rounded-xl p-6 md:p-10 text-[13px] leading-relaxed space-y-3 print:rounded-none print:p-0 print:break-after-page';
@@ -608,7 +706,7 @@ function LegalDocs({ c }: { c: Contract }) {
 
   return (
     <div className="space-y-4">
-      <style>{`@media print{body *{visibility:hidden!important}#fin-print,#fin-print *{visibility:visible!important}#fin-print{position:absolute;left:0;top:0;width:100%}}`}</style>
+      <style>{`@page{size:letter;margin:1.5cm}@media print{html,body{background:#fff!important;color:#000!important}body *{visibility:hidden!important}#fin-print,#fin-print *{visibility:visible!important;color:#000!important;background:#fff!important}#fin-print{position:absolute;left:0;top:0;width:100%}#fin-print article{font-size:11pt;line-height:1.45;box-shadow:none!important;border:0!important}#fin-print .sig-row{break-inside:avoid}}`}</style>
       <div className="print:hidden flex flex-wrap items-end gap-3">
         <div>
           <label className={labelCls}>Hora de entrega</label>
@@ -645,7 +743,9 @@ function LegalDocs({ c }: { c: Contract }) {
           </p>
           <p>
             <b>PRIMERA (Objeto):</b> EL VENDEDOR vende a EL COMPRADOR el vehículo{' '}
-            <b>{c.vehicleTitle}</b>, placa terminación <b>*{c.vehiclePlate}</b>, por el precio total de{' '}
+            <b>{c.vehicleTitle}</b>, placa <b>{plate}</b>, serial de carrocería{' '}
+            <b>{c.bodySerial || '________________'}</b>, serial de motor{' '}
+            <b>{c.engineSerial || '________________'}</b>, por el precio total de{' '}
             <b>{usd(c.totalPriceUsd)}</b>.
           </p>
           <p>
@@ -654,18 +754,21 @@ function LegalDocs({ c }: { c: Contract }) {
             <b>{usd(c.monthlyInstallmentUsd)}</b>.
           </p>
           <p>
-            <b>TERCERA (Reserva de Dominio):</b> La propiedad del vehículo permanece en cabeza de EL
-            VENDEDOR hasta el pago total del precio. EL COMPRADOR recibe la posesión y uso en calidad de
-            depositario, sin facultad de vender, gravar, ceder, arrendar, desvalijar ni trasladar fuera
-            del territorio nacional el vehículo ni sus partes.
+            <b>TERCERA (Reserva de Dominio):</b> Conforme a la <b>Ley sobre Ventas con Reserva de
+            Dominio</b> vigente en la República Bolivariana de Venezuela, la propiedad del vehículo
+            permanece en cabeza de EL VENDEDOR hasta el pago total del precio. EL COMPRADOR recibe la
+            posesión y uso en calidad de <b>depositario</b>, sin facultad de vender, gravar, ceder,
+            arrendar, desvalijar ni trasladar fuera del territorio nacional el vehículo ni sus partes.
+            La presente reserva será inscrita u opuesta a terceros conforme a dicha ley.
           </p>
           <p>
-            <b>CUARTA (Apropiación Indebida Calificada):</b> Si EL COMPRADOR vende, enajena, grava,
-            desvalija o dispone del vehículo, o de sus partes, sin la liberación escrita de la reserva de
-            dominio, incurrirá en el delito de <b>Apropiación Indebida Calificada</b> previsto en el
-            Código Penal venezolano, por abuso de confianza sobre bien ajeno recibido en depósito, sin
-            perjuicio de las acciones civiles de resolución, daños y perjuicios y recuperación inmediata
-            del bien.
+            <b>CUARTA (Apropiación Indebida Calificada):</b> EL COMPRADOR declara conocer, y así lo
+            acepta, que si como depositario vende, enajena, grava, oculta o desvalija el vehículo, o
+            dispone de sus partes, sin la <b>carta de liberación</b> escrita de la reserva de dominio,
+            incurrirá en el delito de <b>Apropiación Indebida Calificada</b> previsto y sancionado en el{' '}
+            <b>Artículo 468 del Código Penal</b> de Venezuela, por abuso de confianza sobre bien ajeno
+            recibido en depósito, sin perjuicio de las acciones civiles de resolución, daños y
+            perjuicios y recuperación inmediata del bien.
           </p>
           <p>
             <b>QUINTA (Mora y resolución):</b> El incumplimiento de una (1) cuota faculta a EL VENDEDOR a
@@ -677,6 +780,12 @@ function LegalDocs({ c }: { c: Contract }) {
             con renuncia a los beneficios de excusión y división, por todas las obligaciones de EL
             COMPRADOR.
           </p>
+          <p>
+            <b>SÉPTIMA (Jurisdicción):</b> Para todos los efectos del presente contrato las partes
+            eligen como domicilio especial la ciudad de {ciudad}, y se someten a la jurisdicción de los
+            Tribunales con competencia en materia civil y mercantil de dicha circunscripción judicial,
+            renunciando a cualquier otro fuero.
+          </p>
           <SignatureBlock names={[agency, c.buyerName, c.guarantorName]} />
         </article>
 
@@ -686,7 +795,8 @@ function LegalDocs({ c }: { c: Contract }) {
           <p>
             En {ciudad}, el {fechaLarga}, siendo las <b>{hora}</b>, {agency} hace entrega material a{' '}
             <b>{c.buyerName}</b> (C.I. {c.buyerCedula}) del vehículo <b>{c.vehicleTitle}</b>, placa
-            terminación <b>*{c.vehiclePlate}</b>, con un kilometraje de <b>{km || '________'} km</b>, en
+            <b>{plate}</b>, serial de carrocería <b>{c.bodySerial || '________'}</b>, serial de motor{' '}
+            <b>{c.engineSerial || '________'}</b>, con un kilometraje de <b>{km || '________'} km</b>, en
             buen estado de funcionamiento, con seriales de motor y chasis verificados, llave principal en
             su poder y llave duplicada en custodia de la agencia.
           </p>
@@ -704,9 +814,8 @@ function LegalDocs({ c }: { c: Contract }) {
           <h2 className={h}>C) Autorización Expresa de GPS con Cortacorriente Remoto</h2>
           <p>
             Yo, <b>{c.buyerName}</b>, C.I. <b>{c.buyerCedula}</b>, autorizo de forma libre, expresa e
-            irrevocable a {agency} a instalar y mantener en el vehículo <b>{c.vehicleTitle}</b> (placa *
-            {c.vehiclePlate}) el dispositivo de localización GPS identificado como{' '}
-            <b>{c.gpsDeviceId || 'por asignar'}</b>, con función de <b>cortacorriente remoto</b>.
+            irrevocable a {agency} a instalar y mantener en el vehículo <b>{c.vehicleTitle}</b> (placa {plate}, serial de carrocería {c.bodySerial || '________'}) el dispositivo de
+            localización GPS con IMEI/Serial <b>{c.gpsImei || c.gpsDeviceId || 'por asignar'}</b>, con función de <b>cortacorriente remoto</b>.
           </p>
           <p>
             Acepto que, en caso de mora en el pago de cualquier cuota, sospecha de venta o
@@ -716,24 +825,25 @@ function LegalDocs({ c }: { c: Contract }) {
           </p>
           <SignatureBlock names={[c.buyerName, c.guarantorName, agency]} />
         </article>
-        <p className="text-[10px] text-slate-500 print:hidden">
-          Modelo referencial autocompletado. Debe ser revisado por abogado y autenticado ante notaría
-          antes de su uso.
-        </p>
       </div>
     </div>
   );
 }
 
 function SignatureBlock({ names }: { names: string[] }) {
+  const cell = (n: string) => (
+    <div className="w-full">
+      <div className="border-t border-black pt-1 font-bold">{n}</div>
+      <div className="text-slate-600 print:text-black">Firma / Huella</div>
+    </div>
+  );
   return (
-    <div className="grid grid-cols-3 gap-6 pt-10 text-center text-[11px]">
-      {names.map((n, i) => (
-        <div key={i}>
-          <div className="border-t border-slate-700 pt-1 font-bold">{n}</div>
-          <div className="text-slate-500">Firma / Huella</div>
-        </div>
-      ))}
+    <div className="sig-row pt-10 text-center text-[11px] space-y-8">
+      <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-10 gap-y-8">
+        {cell(names[0])}
+        {cell(names[1])}
+      </div>
+      <div className="mx-auto w-full sm:w-1/2">{cell(names[2])}</div>
     </div>
   );
 }
@@ -750,11 +860,11 @@ function Torre({
   payments: Payment[];
   onToggleGps: (c: Contract) => void;
   onVault: (c: Contract, patch: Partial<Contract>) => void;
-  onPay: (p: Payment) => void;
+  onPay: (p: Payment) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const active = contracts.filter((c) => c.status === 'activo');
   const [contractId, setContractId] = useState('');
-  const [method, setMethod] = useState('Pago Móvil');
+  const [method, setMethod] = useState(PAY_METHODS[0]);
   const [ref, setRef] = useState('');
   const [amount, setAmount] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -766,22 +876,24 @@ function Torre({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!target) return;
-    if (!ref.trim()) return setMsg('Indica la referencia del pago.');
+    if (!ref.trim()) return setMsg('El número de referencia es obligatorio.');
+    if (!PAY_METHODS.includes(method)) return setMsg('Selecciona un método de pago válido.');
     setBusy(true);
     setMsg('');
     let proofUrl = '';
+    let warn = '';
     if (file) {
       try {
         const fd = new FormData();
         fd.append('file', file);
         const res = await fetch('/api/upload', { method: 'POST', body: fd });
         if (res.ok) proofUrl = (await res.json()).url ?? '';
-        else setMsg('No se pudo subir el comprobante; el pago se registró sin él.');
+        else warn = 'No se pudo subir el comprobante; el pago se registró sin él.';
       } catch {
-        setMsg('Sin señal para subir el comprobante; el pago se registró sin él.');
+        warn = 'Sin señal para subir el comprobante; el pago se registró sin él.';
       }
     }
-    onPay({
+    const result = await onPay({
       id: `pay-${Date.now()}`,
       contractId: target.id,
       installmentNumber: target.paidInstallments + 1,
@@ -792,10 +904,12 @@ function Torre({
       status: 'confirmado',
       createdAt: new Date().toISOString(),
     });
+    setBusy(false);
+    if (!result.ok) return setMsg(result.error ?? 'No se pudo registrar el abono.');
+    setMsg(warn);
     setRef('');
     setAmount('');
     setFile(null);
-    setBusy(false);
   };
 
   return (
@@ -884,11 +998,11 @@ function Torre({
             ))}
           </select>
           <select className={inputCls} value={method} onChange={(e) => setMethod(e.target.value)}>
-            {['Pago Móvil', 'Zelle', 'Transferencia', 'Efectivo USD'].map((m) => (
+            {PAY_METHODS.map((m) => (
               <option key={m}>{m}</option>
             ))}
           </select>
-          <input className={inputCls} placeholder="Referencia / N° de operación" value={ref}
+          <input className={inputCls} placeholder="Referencia / N° de operación (obligatorio)" required value={ref}
             onChange={(e) => setRef(e.target.value)} />
           <input
             className={inputCls}

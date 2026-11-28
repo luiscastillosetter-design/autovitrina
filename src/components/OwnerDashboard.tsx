@@ -299,7 +299,7 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
                     type="text"
                     value={clientPhone}
                     onChange={(e) => setClientPhone(e.target.value)}
-                    placeholder="Ej. 0414-5551234"
+                    placeholder="Ej. 0414-1234567"
                     className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none"
                   />
                 </div>
@@ -432,7 +432,7 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
                   required
                   value={newSellerPhone}
                   onChange={(e) => setNewSellerPhone(e.target.value)}
-                  placeholder="WhatsApp (ej. 584125550101)"
+                  placeholder="WhatsApp (ej. 584121234567)"
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none"
                 />
                 <input

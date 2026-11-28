@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getSession, unauthorized, serverError } from '@/lib/serverAuth';
 
 const BUCKET = 'autovitrina-media';
 const MAX_BYTES = 20 * 1024 * 1024;
 
 export async function POST(req: Request) {
+  if (!getSession(req)) return unauthorized();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) {
@@ -38,7 +40,7 @@ export async function POST(req: Request) {
       cacheControl: '31536000',
       upsert: false,
     });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError('upload', error);
 
   const { data } = db.storage.from(BUCKET).getPublicUrl(path);
   return NextResponse.json({ url: data.publicUrl });

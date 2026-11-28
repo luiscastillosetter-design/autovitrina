@@ -23,11 +23,9 @@ import {
 
 type ActiveTab = 'vitrina' | 'vendedor' | 'dueno' | 'financiauto';
 
-const MASTER_PIN = '2026';
-const SESSION_KEY = 'autovitrina_agency_session';
 
 export default function HomePage() {
-  const { pushNotifications, dismissPushNotification, leads, testDrives, sellers } =
+  const { pushNotifications, dismissPushNotification, leads, testDrives } =
     useAutoVitrina();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('vitrina');
@@ -44,11 +42,10 @@ export default function HomePage() {
       const params = new URLSearchParams(window.location.search);
       const sellerParam = params.get('v');
       if (sellerParam) setReferredSellerSlug(sellerParam);
-      try {
-        if (sessionStorage.getItem(SESSION_KEY) === '1') setIsAuth(true);
-      } catch {
-        /* sessionStorage no disponible */
-      }
+      fetch('/api/autovitrina?action=session', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => setIsAuth(!!d?.authenticated))
+        .catch(() => setIsAuth(false));
     }
   }, []);
 
@@ -57,22 +54,18 @@ export default function HomePage() {
     setIsPinOpen(false);
     setPinValue('');
     setPinError('');
-    try {
-      sessionStorage.setItem(SESSION_KEY, '1');
-    } catch {
-      /* ignorar */
-    }
+    window.dispatchEvent(new Event('av-auth-changed'));
   };
 
   const logout = () => {
     setIsAuth(false);
     setActiveTab('vitrina');
     setIsPublishOpen(false);
-    try {
-      sessionStorage.removeItem(SESSION_KEY);
-    } catch {
-      /* ignorar */
-    }
+    void fetch('/api/autovitrina', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    }).catch(() => undefined);
   };
 
   const handleVerifyPin = async (e: React.FormEvent) => {
@@ -88,22 +81,15 @@ export default function HomePage() {
         body: JSON.stringify({ action: 'verify_pin', payload: { pin } }),
       });
       if (res.ok) {
-        const data = await res.json();
-        if (data?.valid) {
-          grantAccess();
-          return;
-        }
+        grantAccess();
+        return;
       }
+      setPinError(res.status === 401 ? 'PIN incorrecto. Intenta de nuevo.' : 'No se pudo verificar el PIN.');
     } catch {
-      /* sin señal: respaldo offline */
+      setPinError('Sin conexión. Intenta de nuevo.');
     } finally {
       setPinLoading(false);
     }
-    const offlineOk =
-      pin === MASTER_PIN ||
-      sellers.some((s) => (s.pin && s.pin === pin) || (s.pin_code && s.pin_code === pin));
-    if (offlineOk) grantAccess();
-    else setPinError('PIN incorrecto. Intenta de nuevo.');
   };
 
   const activeTestDrivesCount = testDrives.filter((t) => t.status === 'en_curso').length;
@@ -263,7 +249,7 @@ export default function HomePage() {
                 onClick={() => setIsPinOpen(true)}
                 className="text-slate-400 hover:text-amber-300 border border-slate-800 text-xs font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
               >
-                <span>Acceso Agencia 🔒</span>
+                <span>Acceso 🔒</span>
               </button>
             )}
           </div>
@@ -290,8 +276,8 @@ export default function HomePage() {
           BARRA INFERIOR NATIVA TIPO APP PARA CELULARES (md:hidden)
          ===================================================================== */}
       <nav
-        className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800 px-2 py-1.5 grid gap-1 ${
-          isAuth ? 'grid-cols-6' : 'grid-cols-2'
+        className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800 px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] grid gap-1 ${
+          isAuth ? 'grid-cols-5' : 'grid-cols-2'
         }`}
       >
         <button
@@ -312,7 +298,7 @@ export default function HomePage() {
             className="flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400 cursor-pointer"
           >
             <Lock className="w-5 h-5 mb-0.5" />
-            <span>Acceso Agencia 🔒</span>
+            <span>Acceso 🔒</span>
           </button>
         )}
 
@@ -326,7 +312,7 @@ export default function HomePage() {
           }`}
         >
           <UserCheck className="w-5 h-5 mb-0.5" />
-          <span>Vendedor IA</span>
+          <span>Vendedor</span>
         </button>
 
         <button
@@ -357,17 +343,9 @@ export default function HomePage() {
           className="flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-extrabold text-slate-950 bg-amber-400 cursor-pointer"
         >
           <PlusCircle className="w-5 h-5 mb-0.5" />
-          <span>Subir Auto</span>
+          <span>+ Auto</span>
         </button>
 
-        <button
-          type="button"
-          onClick={logout}
-          className="flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400 cursor-pointer"
-        >
-          <LogOut className="w-5 h-5 mb-0.5" />
-          <span>Salir</span>
-        </button>
         </>
         )}
       </nav>
@@ -411,13 +389,6 @@ export default function HomePage() {
               className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-extrabold text-sm py-2.5 rounded-xl cursor-pointer"
             >
               {pinLoading ? 'Verificando...' : 'Entrar'}
-            </button>
-            <button
-              type="button"
-              onClick={grantAccess}
-              className="w-full bg-slate-800 hover:bg-slate-700 text-emerald-300 font-bold text-xs py-2.5 rounded-xl cursor-pointer"
-            >
-              Entrar con PIN Demo (2026)
             </button>
           </form>
         </div>

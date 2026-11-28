@@ -197,7 +197,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
               </p>
             </div>
 
-            {/* TARJETA RESUMEN DE GARANTÍA Y TASA BCV */}
+            {/* TARJETA RESUMEN DE GARANTÍA */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 lg:w-[460px] shrink-0">
               <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400">Inventario Activo</p>
@@ -699,12 +699,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                       <p className="text-3xl font-extrabold text-white mt-0.5">
                         ${selectedVehicle.priceUsd.toLocaleString()}
                       </p>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Ref. BCV: Bs.{' '}
-                        {(
-                          selectedVehicle.priceUsd * siteConfig.defaultAgency.bcvRate
-                        ).toLocaleString('es-VE', { maximumFractionDigits: 0 })}
-                      </p>
+                      <p className="text-xs text-slate-400 mt-0.5">$ USD · Divisa / USDT</p>
                     </div>
                     <div className="text-right">
                       <span className="text-xs text-slate-400">Asesor asignado:</span>
