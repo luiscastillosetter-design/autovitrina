@@ -718,6 +718,56 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                     {selectedVehicle.description}
                   </p>
 
+                  {(selectedVehicle.airConditioning ||
+                    (selectedVehicle.documents?.features?.length ?? 0) > 0) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedVehicle.airConditioning && (
+                        <span className="text-[11px] px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                          ❄️ {selectedVehicle.airConditioning}
+                        </span>
+                      )}
+                      {selectedVehicle.documents?.features?.map((f) => (
+                        <span key={f} className="text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                          {f}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedVehicle.documents &&
+                    [
+                      ['titulo', 'Título de Propiedad Original'],
+                      ['experticia', 'Experticia de Seriales INTT'],
+                      ['trimestres', 'Trimestres / Impuestos al día'],
+                      ['rcv', 'RCV Vigente'],
+                      ['llave', 'Llave Duplicada'],
+                      ['manuales', 'Manuales'],
+                    ].some(([k]) => selectedVehicle.documents?.[k as 'titulo']) && (
+                      <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                        <p className="text-xs font-bold text-amber-300">Documentación disponible</p>
+                        {[
+                          ['titulo', 'Título de Propiedad Original'],
+                          ['experticia', 'Experticia de Seriales INTT'],
+                          ['trimestres', 'Trimestres / Impuestos al día'],
+                          ['rcv', 'RCV Vigente'],
+                          ['llave', 'Llave Duplicada'],
+                          ['manuales', 'Manuales'],
+                        ]
+                          .filter(([k]) => selectedVehicle.documents?.[k as 'titulo'])
+                          .map(([k, label]) => (
+                            <div key={k} className="flex items-center gap-2 text-xs text-slate-200">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <span>{label}</span>
+                            </div>
+                          ))}
+                        {selectedVehicle.documents?.legalNotes && (
+                          <p className="text-[11px] text-slate-400 pt-1">
+                            {selectedVehicle.documents.legalNotes}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                   {/* SIMULADOR INTERACTIVO DE CUOTAS FINANCIAUTO */}
                   {financiautoEnabled && selectedVehicle.acceptsFinanciauto && (
                     <div className="bg-gradient-to-b from-emerald-950/50 to-slate-900 border border-emerald-500/30 rounded-2xl p-4 space-y-3">

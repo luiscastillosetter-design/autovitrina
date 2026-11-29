@@ -42,6 +42,8 @@ const mapVehicle = (r: Row) => ({
   status: r.status,
   isVerified: r.is_verified,
   verificationChecklist: r.verification_checklist ?? {},
+  documents: r.documents ?? undefined,
+  airConditioning: r.air_conditioning ?? undefined,
   acceptsFinanciauto: r.accepts_financiauto,
   minDownPaymentUsd: r.min_down_payment_usd != null ? Number(r.min_down_payment_usd) : undefined,
   estimatedMonthlyUsd: r.estimated_monthly_usd != null ? Number(r.estimated_monthly_usd) : undefined,
@@ -154,7 +156,16 @@ export async function GET(req: Request) {
     const out: Row = {
       ok: true,
       authenticated: !!session,
-      vehicles: (v.data ?? []).map(mapVehicle),
+      vehicles: (v.data ?? []).map((row) => {
+        const mv = mapVehicle(row);
+        // La placa completa solo es visible para usuarios autenticados.
+        if (!session && mv.documents?.plateFull) {
+          const { plateFull: _pf, ...docs } = mv.documents;
+          void _pf;
+          mv.documents = docs;
+        }
+        return mv;
+      }),
       agencies: (a.data ?? []).map(mapAgency), // sin owner_pin
     };
 
@@ -337,6 +348,12 @@ async function handleAction(
       if (f.status !== undefined) m.status = f.status;
       if (f.priceUsd !== undefined) m.price_usd = f.priceUsd;
       if (f.title !== undefined) m.title = f.title;
+      if (f.brand !== undefined) m.brand = f.brand;
+      if (f.model !== undefined) m.model = f.model;
+      if (f.year !== undefined) m.year = f.year;
+      if (f.transmission !== undefined) m.transmission = f.transmission;
+      if (f.fuel !== undefined) m.fuel = f.fuel;
+      if (f.plateLast4 !== undefined) m.plate_last4 = f.plateLast4;
       if (f.description !== undefined) m.description = f.description;
       if (f.mileageKm !== undefined) m.mileage_km = f.mileageKm;
       if (f.isVerified !== undefined) m.is_verified = f.isVerified;
@@ -345,8 +362,21 @@ async function handleAction(
       if (f.acceptsFinanciauto !== undefined) m.accepts_financiauto = Boolean(f.acceptsFinanciauto);
       if (f.minDownPaymentUsd !== undefined) m.min_down_payment_usd = f.minDownPaymentUsd;
       if (f.estimatedMonthlyUsd !== undefined) m.estimated_monthly_usd = f.estimatedMonthlyUsd;
-      if (!p.id || Object.keys(m).length === 0) return fail('Datos de actualización inválidos.');
-      const { error } = await db.from('vehicles').update(m).eq('id', p.id);
+      // Columnas opcionales: si aún no existen en Supabase, se reintenta sin ellas.
+      const optional: Row = {};
+      if (f.documents !== undefined) optional.documents = f.documents;
+      if (f.airConditioning !== undefined) optional.air_conditioning = f.airConditioning;
+      if (!p.id || Object.keys(m).length + Object.keys(optional).length === 0) {
+        return fail('Datos de actualización inválidos.');
+      }
+      let { error } = await db
+        .from('vehicles')
+        .update({ ...m, ...optional })
+        .eq('id', p.id);
+      if (error && Object.keys(optional).length > 0 && Object.keys(m).length > 0) {
+        console.error('[api] update_vehicle sin columnas opcionales:', error.message);
+        ({ error } = await db.from('vehicles').update(m).eq('id', p.id));
+      }
       return done(error);
     }
 
@@ -452,6 +482,18 @@ async function handleAction(
         leads_count: p.leadsCount ?? 0,
         ...(p.pin ? { pin: String(p.pin) } : {}),
       });
+      return done(error);
+    }
+
+    case 'update_seller': {
+      if (!p.id) return fail('Falta id.');
+      const m: Row = {};
+      if (p.name !== undefined) m.name = String(p.name);
+      if (p.slug !== undefined) m.slug = String(p.slug);
+      if (p.whatsappPhone !== undefined) m.whatsapp_phone = String(p.whatsappPhone);
+      if (p.pin) m.pin = String(p.pin);
+      if (Object.keys(m).length === 0) return fail('Datos de actualización inválidos.');
+      const { error } = await db.from('seller_profiles').update(m).eq('id', p.id);
       return done(error);
     }
 

@@ -21,6 +21,19 @@ export interface VerificationChecklist {
   verifiedAt?: string;
 }
 
+export interface VehicleDocuments {
+  titulo?: boolean;
+  experticia?: boolean;
+  trimestres?: boolean;
+  rcv?: boolean;
+  llave?: boolean;
+  manuales?: boolean;
+  legalNotes?: string;
+  features?: string[];
+  color?: string;
+  plateFull?: string;
+}
+
 export interface Vehicle {
   id: string;
   agencyId: string;
@@ -38,6 +51,8 @@ export interface Vehicle {
   status: VehicleStatus;
   isVerified: boolean;
   verificationChecklist: VerificationChecklist;
+  documents?: VehicleDocuments;
+  airConditioning?: string;
   acceptsFinanciauto: boolean;
   minDownPaymentUsd?: number;
   estimatedMonthlyUsd?: number;

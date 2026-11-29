@@ -2,7 +2,8 @@
 
 import React, { useState, useMemo } from 'react';
 import { useAutoVitrina } from '@/lib/store';
-import { VehicleStatus } from '@/types/autovitrina';
+import { Vehicle, VehicleStatus } from '@/types/autovitrina';
+import EditVehicleModal from '@/components/EditVehicleModal';
 import {
   ShieldAlert,
   TrendingDown,
@@ -33,10 +34,10 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
     startTestDrive,
     finishTestDrive,
     updateVehicleStatus,
-    updateVehiclePrice,
     deleteVehicle,
     addSeller,
     deleteSeller,
+    updateSeller,
     financiautoEnabled,
     toggleFinanciautoAgency,
     setVehicleFinanciable,
@@ -68,12 +69,39 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
     setNewSellerPin('');
   };
 
-  const handleEditPrice = (id: string, current: number) => {
-    const input = window.prompt('Nuevo precio en dólares (USD):', String(current));
-    if (input === null) return;
-    const value = Number(input.replace(/[^0-9.]/g, ''));
-    if (!Number.isFinite(value) || value <= 0) return;
-    updateVehiclePrice(id, value);
+  const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
+
+  // Edición de vendedores
+  const [editingSellerId, setEditingSellerId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editSlug, setEditSlug] = useState('');
+  const [editPin, setEditPin] = useState('');
+  const [editError, setEditError] = useState('');
+
+  const startEditSeller = (s: { id: string; name: string; whatsappPhone: string; slug: string }) => {
+    setEditingSellerId(s.id);
+    setEditName(s.name);
+    setEditPhone(s.whatsappPhone);
+    setEditSlug(s.slug);
+    setEditPin('');
+    setEditError('');
+  };
+
+  const saveEditSeller = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSellerId) return;
+    const res = updateSeller(editingSellerId, {
+      name: editName,
+      whatsappPhone: editPhone,
+      slug: editSlug,
+      pin: editPin,
+    });
+    if (!res.ok) {
+      setEditError(res.error || 'No se pudo actualizar el vendedor.');
+      return;
+    }
+    setEditingSellerId(null);
   };
 
   const handleDeleteVehicle = (id: string, title: string) => {
@@ -424,6 +452,22 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
                     key={s.id}
                     className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between"
                   >
+                    {editingSellerId === s.id ? (
+                      <form onSubmit={saveEditSeller} className="w-full space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input required value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Nombre" className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none" />
+                          <input required type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="WhatsApp" className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none" />
+                          <input required value={editSlug} onChange={(e) => setEditSlug(e.target.value)} placeholder="Slug (?v=slug)" className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none" />
+                          <input type="password" value={editPin} onChange={(e) => setEditPin(e.target.value)} placeholder="Nuevo PIN (vacío = no cambiar)" className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none" />
+                        </div>
+                        {editError && <p className="text-[11px] text-rose-400">{editError}</p>}
+                        <div className="flex gap-2">
+                          <button type="submit" className="flex-1 bg-emerald-500 text-slate-950 font-extrabold text-xs py-2 rounded-lg cursor-pointer">Guardar</button>
+                          <button type="button" onClick={() => setEditingSellerId(null)} className="flex-1 bg-slate-800 text-white font-bold text-xs py-2 rounded-lg cursor-pointer">Cancelar</button>
+                        </div>
+                      </form>
+                    ) : (
+                    <>
                     <div>
                       <p className="text-xs font-bold text-white">{s.name}</p>
                       <p className="text-[11px] text-slate-400">
@@ -436,12 +480,21 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
                       </span>
                       <button
                         type="button"
+                        onClick={() => startEditSeller(s)}
+                        className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDeleteSeller(s.id, s.name)}
                         className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 cursor-pointer"
                       >
                         Eliminar
                       </button>
                     </div>
+                    </>
+                    )}
                   </div>
                 );
               })}
@@ -604,10 +657,10 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
                         )}
                           <button
                             type="button"
-                            onClick={() => handleEditPrice(veh.id, veh.priceUsd)}
+                            onClick={() => setEditingVehicle(veh)}
                             className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
                           >
-                            Editar precio $
+                            Editar Todo
                           </button>
                           <button
                             type="button"
@@ -646,6 +699,13 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
           </div>
         </div>
       </main>
+      {editingVehicle && (
+        <EditVehicleModal
+          key={editingVehicle.id}
+          vehicle={editingVehicle}
+          onClose={() => setEditingVehicle(null)}
+        />
+      )}
     </div>
   );
 }

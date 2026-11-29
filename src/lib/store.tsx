@@ -326,8 +326,13 @@ interface AutoVitrinaContextType {
   addVehicle: (newVehicle: Omit<Vehicle, 'id' | 'viewsCount' | 'whatsappClicksCount' | 'createdAt' | 'minDownPaymentUsd' | 'estimatedMonthlyUsd'>) => { ok: boolean; error?: string };
   updateVehicleStatus: (vehicleId: string, status: VehicleStatus) => void;
   updateVehiclePrice: (vehicleId: string, priceUsd: number) => void;
+  updateVehicleFull: (vehicleId: string, fields: Partial<Vehicle>) => void;
   deleteVehicle: (vehicleId: string) => void;
   addSeller: (data: { name: string; whatsappPhone: string; slug: string; pin: string }) => { ok: boolean; error?: string };
+  updateSeller: (
+    sellerId: string,
+    data: { name: string; whatsappPhone: string; slug: string; pin?: string }
+  ) => { ok: boolean; error?: string };
   deleteSeller: (sellerId: string) => void;
   incrementVehicleView: (vehicleId: string) => void;
   registerLeadAndBuildWhatsAppUrl: (params: {
@@ -620,6 +625,50 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
     syncRemote('update_vehicle', { id: vehicleId, fields: { priceUsd } });
   };
 
+  const updateVehicleFull = (vehicleId: string, fields: Partial<Vehicle>) => {
+    const current = vehicles.find((v) => v.id === vehicleId);
+    if (!current) return;
+    const merged: Vehicle = { ...current, ...fields };
+    if (merged.acceptsFinanciauto) {
+      const q = calculateFinanciautoQuote(
+        merged.priceUsd,
+        siteConfig.defaultAgency.defaultDownPaymentPct,
+        siteConfig.defaultAgency.maxInstallmentsMonths,
+        siteConfig.defaultAgency.monthlyInterestRatePct
+      );
+      merged.minDownPaymentUsd = q.downPaymentUsd;
+      merged.estimatedMonthlyUsd = q.monthlyInstallmentUsd;
+    } else {
+      merged.minDownPaymentUsd = undefined;
+      merged.estimatedMonthlyUsd = undefined;
+    }
+    setVehicles((prev) => prev.map((v) => (v.id === vehicleId ? merged : v)));
+    syncRemote('update_vehicle', {
+      id: vehicleId,
+      fields: {
+        title: merged.title,
+        brand: merged.brand,
+        model: merged.model,
+        year: merged.year,
+        transmission: merged.transmission,
+        fuel: merged.fuel,
+        mileageKm: merged.mileageKm,
+        plateLast4: merged.plateLast4,
+        priceUsd: merged.priceUsd,
+        status: merged.status,
+        description: merged.description,
+        isVerified: merged.isVerified,
+        verificationChecklist: merged.verificationChecklist,
+        documents: merged.documents ?? {},
+        airConditioning: merged.airConditioning ?? null,
+        acceptsFinanciauto: merged.acceptsFinanciauto,
+        minDownPaymentUsd: merged.minDownPaymentUsd ?? null,
+        estimatedMonthlyUsd: merged.estimatedMonthlyUsd ?? null,
+        media: merged.media,
+      },
+    });
+  };
+
   const deleteVehicle = (vehicleId: string) => {
     setVehicles((prev) => prev.filter((v) => v.id !== vehicleId));
     syncRemote('delete_vehicle', { id: vehicleId });
@@ -658,6 +707,35 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
     void _pin;
     setSellers((prev) => [...prev, publicSeller]);
     syncRemote('add_seller', { ...seller });
+    return { ok: true };
+  };
+
+  const updateSeller = (
+    sellerId: string,
+    data: { name: string; whatsappPhone: string; slug: string; pin?: string }
+  ): { ok: boolean; error?: string } => {
+    const cleanSlug = data.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (!data.name.trim() || !cleanSlug) {
+      return { ok: false, error: 'Nombre y slug son obligatorios.' };
+    }
+    if (sellers.some((s) => s.id !== sellerId && s.slug.toLowerCase() === cleanSlug)) {
+      return { ok: false, error: `El slug "${cleanSlug}" ya está en uso.` };
+    }
+    const phone = data.whatsappPhone.replace(/\D/g, '');
+    setSellers((prev) =>
+      prev.map((s) =>
+        s.id === sellerId
+          ? { ...s, name: data.name.trim(), slug: cleanSlug, whatsappPhone: phone }
+          : s
+      )
+    );
+    syncRemote('update_seller', {
+      id: sellerId,
+      name: data.name.trim(),
+      slug: cleanSlug,
+      whatsappPhone: phone,
+      ...(data.pin?.trim() ? { pin: data.pin.trim() } : {}),
+    });
     return { ok: true };
   };
 
@@ -894,6 +972,8 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
         updateVehiclePrice,
         deleteVehicle,
         addSeller,
+        updateSeller,
+        updateVehicleFull,
         deleteSeller,
         incrementVehicleView,
         registerLeadAndBuildWhatsAppUrl,
