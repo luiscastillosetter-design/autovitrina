@@ -186,13 +186,24 @@ const PUBLIC_ACTIONS = new Set(['verify_pin', 'increment_view', 'add_lead']);
 
 async function verifyPin(db: ReturnType<typeof getAdmin>, pinRaw: unknown) {
   const pin = String(pinRaw ?? '').trim();
-  if (!db || !pin) return null;
+  if (!pin) return null;
 
   const master = String(process.env.AGENCY_MASTER_PIN || '2026').trim();
   if (safeEqualStr(pin, master)) {
     return { role: 'agency_admin', sellerId: null, sellerName: null } as SessionData;
   }
 
+  // Sin Supabase configurado solo aplica el PIN maestro.
+  if (!db) return null;
+  try {
+    return await verifyPinInDb(db, pin);
+  } catch (e) {
+    console.error('[api] verify_pin db:', e);
+    return null;
+  }
+}
+
+async function verifyPinInDb(db: NonNullable<ReturnType<typeof getAdmin>>, pin: string) {
   // Columnas opcionales (owner_pin / pin_code): se leen con select('*') y se ignoran si no existen.
   const ag = await db.from('agencies').select('*');
   if (!ag.error) {
@@ -225,7 +236,6 @@ async function verifyPin(db: ReturnType<typeof getAdmin>, pinRaw: unknown) {
 
 export async function POST(req: Request) {
   const db = getAdmin();
-  if (!db) return fail('Supabase no configurado en el servidor.', 503);
 
   let body: Row;
   try {
@@ -243,7 +253,24 @@ export async function POST(req: Request) {
     return res;
   }
 
+  if (action === 'verify_pin') {
+    try {
+      const found = await verifyPin(db, (p as Row).pin);
+      if (!found) return NextResponse.json({ ok: false, error: 'PIN incorrecto' }, { status: 401 });
+      const res = NextResponse.json({
+        ok: true,
+        role: found.role,
+        seller: found.sellerId ? { id: found.sellerId, name: found.sellerName } : null,
+      });
+      setSessionCookie(res, found);
+      return res;
+    } catch (e) {
+      return serverError('POST verify_pin', e);
+    }
+  }
+
   if (!PUBLIC_ACTIONS.has(action) && !getSession(req)) return unauthorized();
+  if (!db) return fail('Supabase no configurado en el servidor.', 503);
 
   try {
     return await handleAction(db, action, p);

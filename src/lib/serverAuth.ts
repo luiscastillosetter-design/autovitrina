@@ -10,7 +10,11 @@ export interface SessionData {
   sellerName: string | null;
 }
 
-const secret = () => process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+// Secreto de firma: no debe depender de Supabase para poder iniciar sesión.
+const secret = () =>
+  process.env.AV_SESSION_SECRET ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  `av-session-${process.env.AGENCY_MASTER_PIN || '2026'}`;
 
 const sign = (data: string) => createHmac('sha256', secret()).update(data).digest('base64url');
 

@@ -19,6 +19,8 @@ import {
   Lock,
   LogOut,
   Wallet,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 type ActiveTab = 'vitrina' | 'vendedor' | 'dueno' | 'financiauto';
@@ -36,6 +38,7 @@ export default function HomePage() {
   const [pinValue, setPinValue] = useState('');
   const [pinError, setPinError] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
+  const [showPin, setShowPin] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -360,6 +363,7 @@ export default function HomePage() {
       {isPinOpen && (
         <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <form
+            autoComplete="off"
             onSubmit={handleVerifyPin}
             className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4 shadow-2xl"
           >
@@ -379,15 +383,26 @@ export default function HomePage() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <input
-              type="password"
-              inputMode="numeric"
-              autoFocus
-              value={pinValue}
-              onChange={(e) => setPinValue(e.target.value)}
-              placeholder="Ingresa tu PIN"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white text-center tracking-widest outline-none focus:border-amber-400"
-            />
+            <div className="relative">
+              <input
+                type={showPin ? 'text' : 'password'}
+                inputMode="numeric"
+                autoComplete="off"
+                autoFocus
+                value={pinValue}
+                onChange={(e) => setPinValue(e.target.value)}
+                placeholder="Ingresa tu PIN"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-10 py-2.5 text-sm text-white text-center tracking-widest outline-none focus:border-amber-400"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPin((v) => !v)}
+                aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
             {pinError && <p className="text-xs text-rose-400 text-center">{pinError}</p>}
             <button
               type="submit"
