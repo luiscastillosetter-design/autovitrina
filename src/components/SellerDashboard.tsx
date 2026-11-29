@@ -95,6 +95,7 @@ export default function SellerDashboard({ onOpenPublishModal }: SellerDashboardP
     setReminderLoading(true);
     try {
       const res = await fetch('/api/ai', {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -128,6 +129,7 @@ export default function SellerDashboard({ onOpenPublishModal }: SellerDashboardP
     setPitchLoading(true);
     try {
       const res = await fetch('/api/ai', {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

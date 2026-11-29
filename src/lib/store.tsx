@@ -319,6 +319,9 @@ interface AutoVitrinaContextType {
   leads: LeadRecord[];
   reminders: AiReminder[];
   pushNotifications: string[];
+  financiautoEnabled: boolean;
+  toggleFinanciautoAgency: (enabled: boolean) => void;
+  setVehicleFinanciable: (vehicleId: string, financiable: boolean) => void;
   dismissPushNotification: (index: number) => void;
   addVehicle: (newVehicle: Omit<Vehicle, 'id' | 'viewsCount' | 'whatsappClicksCount' | 'createdAt' | 'minDownPaymentUsd' | 'estimatedMonthlyUsd'>) => { ok: boolean; error?: string };
   updateVehicleStatus: (vehicleId: string, status: VehicleStatus) => void;
@@ -364,6 +367,7 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
   const [leads, setLeads] = useState<LeadRecord[]>(INITIAL_LEADS);
   const [reminders, setReminders] = useState<AiReminder[]>(INITIAL_REMINDERS);
   const [pushNotifications, setPushNotifications] = useState<string[]>([]);
+  const [financiautoEnabled, setFinanciautoEnabled] = useState(true);
   const [hydrated, setHydrated] = useState(false);
 
   // 1. Hidratación Offline-First instantánea desde caché local
@@ -377,6 +381,7 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
         if (parsed.testDrives) setTestDrives(parsed.testDrives);
         if (parsed.leads) setLeads(parsed.leads);
         if (parsed.reminders) setReminders(parsed.reminders);
+        if (typeof parsed.financiautoEnabled === 'boolean') setFinanciautoEnabled(parsed.financiautoEnabled);
       }
     } catch (e) {
       console.error('Error leyendo caché Offline-First:', e);
@@ -398,6 +403,7 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
           const res = await fetch(API_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
             body: JSON.stringify(queue[0]),
           });
           // 5xx / sin configurar: reintentar luego. 4xx: dato inválido, se descarta.
@@ -425,11 +431,15 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
     await flushOutbox();
     if (readOutbox().length > 0) return; // no pisar cambios locales pendientes
     try {
-      const res = await fetch(API_URL, { cache: 'no-store' });
+      const res = await fetch(API_URL, { cache: 'no-store', credentials: 'include' });
       if (!res.ok) return;
       const data = await res.json();
       if (!data?.ok || !data.vehicles?.length) return; // BD vacía: se conservan datos semilla/caché
       setVehicles(data.vehicles);
+      const ag = (data.agencies ?? []).find(
+        (a: { id: string }) => a.id === siteConfig.defaultAgency.id
+      ) ?? data.agencies?.[0];
+      if (ag && typeof ag.financiautoEnabled === 'boolean') setFinanciautoEnabled(ag.financiautoEnabled);
       if (data.sellers?.length) setSellers(data.sellers);
       if (data.authenticated) {
         setTestDrives(data.testDrives ?? []);
@@ -461,12 +471,12 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ vehicles, sellers, testDrives, leads, reminders })
+        JSON.stringify({ vehicles, sellers, testDrives, leads, reminders, financiautoEnabled })
       );
     } catch (e) {
       console.error('Error guardando en caché local:', e);
     }
-  }, [vehicles, sellers, testDrives, leads, reminders, hydrated]);
+  }, [vehicles, sellers, testDrives, leads, reminders, financiautoEnabled, hydrated]);
 
   const triggerPushAlert = (message: string) => {
     setPushNotifications((prev) => [message, ...prev.slice(0, 3)]);
@@ -530,6 +540,54 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
     syncRemote('add_vehicle', { ...createdVehicle });
 
     return { ok: true };
+  };
+
+  const toggleFinanciautoAgency = (enabled: boolean) => {
+    setFinanciautoEnabled(enabled);
+    syncRemote('toggle_financiauto_agency', {
+      agencyId: siteConfig.defaultAgency.id,
+      enabled,
+    });
+  };
+
+  const setVehicleFinanciable = (vehicleId: string, financiable: boolean) => {
+    setVehicles((prev) =>
+      prev.map((v) => {
+        if (v.id !== vehicleId) return v;
+        if (!financiable) {
+          return { ...v, acceptsFinanciauto: false, minDownPaymentUsd: undefined, estimatedMonthlyUsd: undefined };
+        }
+        const q = calculateFinanciautoQuote(
+          v.priceUsd,
+          siteConfig.defaultAgency.defaultDownPaymentPct,
+          siteConfig.defaultAgency.maxInstallmentsMonths,
+          siteConfig.defaultAgency.monthlyInterestRatePct
+        );
+        return {
+          ...v,
+          acceptsFinanciauto: true,
+          minDownPaymentUsd: q.downPaymentUsd,
+          estimatedMonthlyUsd: q.monthlyInstallmentUsd,
+        };
+      })
+    );
+    const v = vehicles.find((x) => x.id === vehicleId);
+    const q = v
+      ? calculateFinanciautoQuote(
+          v.priceUsd,
+          siteConfig.defaultAgency.defaultDownPaymentPct,
+          siteConfig.defaultAgency.maxInstallmentsMonths,
+          siteConfig.defaultAgency.monthlyInterestRatePct
+        )
+      : null;
+    syncRemote('update_vehicle', {
+      id: vehicleId,
+      fields: {
+        acceptsFinanciauto: financiable,
+        minDownPaymentUsd: financiable && q ? q.downPaymentUsd : null,
+        estimatedMonthlyUsd: financiable && q ? q.monthlyInstallmentUsd : null,
+      },
+    });
   };
 
   const updateVehicleStatus = (vehicleId: string, status: VehicleStatus) => {
@@ -827,6 +885,9 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
         leads,
         reminders,
         pushNotifications,
+        financiautoEnabled,
+        toggleFinanciautoAgency,
+        setVehicleFinanciable,
         dismissPushNotification,
         addVehicle,
         updateVehicleStatus,

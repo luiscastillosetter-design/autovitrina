@@ -176,6 +176,7 @@ export default function FinanciautoSuite() {
         try {
           const res = await fetch(API, {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(queue[0]),
           });
@@ -203,7 +204,7 @@ export default function FinanciautoSuite() {
     await flushOutbox();
     if (readOutbox().length > 0) return;
     try {
-      const res = await fetch(API, { cache: 'no-store' });
+      const res = await fetch(API, { cache: 'no-store', credentials: 'include' });
       if (!res.ok) {
         setOnline(false);
         return;
@@ -290,6 +291,7 @@ export default function FinanciautoSuite() {
     try {
       const res = await fetch(API, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'add_payment', payload: { ...p } }),
       });
@@ -460,6 +462,7 @@ function Evaluador({
     setAnalyzing(true);
     try {
       const res = await fetch('/api/ai', {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -886,7 +889,7 @@ function Torre({
       try {
         const fd = new FormData();
         fd.append('file', file);
-        const res = await fetch('/api/upload', { method: 'POST', body: fd });
+        const res = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: fd });
         if (res.ok) proofUrl = (await res.json()).url ?? '';
         else warn = 'No se pudo subir el comprobante; el pago se registró sin él.';
       } catch {

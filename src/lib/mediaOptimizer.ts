@@ -97,7 +97,7 @@ export async function uploadMediaToStorage(media: VehicleMedia, source?: File): 
     const ext = media.type === 'image' ? 'webp' : (blob.type.split('/')[1] || 'mp4');
     const body = new FormData();
     body.append('file', new File([blob], `${media.id}.${ext}`, { type: blob.type }));
-    const res = await fetch('/api/upload', { method: 'POST', body });
+    const res = await fetch('/api/upload', { method: 'POST', credentials: 'include', body });
     if (!res.ok) return media;
     const { url } = await res.json();
     if (typeof url !== 'string' || !url) return media;

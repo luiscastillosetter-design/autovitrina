@@ -37,6 +37,9 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
     deleteVehicle,
     addSeller,
     deleteSeller,
+    financiautoEnabled,
+    toggleFinanciautoAgency,
+    setVehicleFinanciable,
   } = useAutoVitrina();
 
   // Alta de vendedores reales
@@ -130,6 +133,39 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
 
   return (
     <div className="w-full min-h-screen bg-[#090d16] text-slate-100 pb-24 md:pb-16">
+      {/* INTERRUPTOR MAESTRO FINANCIAUTO */}
+      <section className="w-full px-4 md:px-12 lg:px-16 pt-4">
+        <div className="w-full max-w-[1600px] mx-auto flex items-center justify-between gap-3 p-4 rounded-2xl border border-violet-500/40 bg-violet-950/20">
+          <div>
+            <p className="text-sm sm:text-base font-extrabold text-white">
+              Módulo Financiauto (Créditos / Inversores):{' '}
+              <span className={financiautoEnabled ? 'text-emerald-400' : 'text-rose-400'}>
+                {financiautoEnabled ? 'ACTIVADO' : 'DESACTIVADO'}
+              </span>
+            </p>
+            <p className="text-xs text-slate-400">
+              Al desactivarlo, la vitrina muestra solo precio de contado y se oculta la pestaña Financiauto.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={financiautoEnabled}
+            aria-label="Activar o desactivar Financiauto"
+            onClick={() => toggleFinanciautoAgency(!financiautoEnabled)}
+            className={`relative shrink-0 w-14 h-8 rounded-full transition cursor-pointer ${
+              financiautoEnabled ? 'bg-emerald-500' : 'bg-slate-700'
+            }`}
+          >
+            <span
+              className={`absolute top-1 left-1 w-6 h-6 rounded-full bg-white transition-transform ${
+                financiautoEnabled ? 'translate-x-6' : ''
+              }`}
+            />
+          </button>
+        </div>
+      </section>
+
       {/* CABECERA GERENCIAL DEL DUEÑO (PANTALLA COMPLETA EN PC) */}
       <section className="w-full bg-gradient-to-b from-slate-900 via-[#10192d] to-[#090d16] border-b border-slate-800/80 py-6 px-4 md:px-12 lg:px-16">
         <div className="w-full max-w-[1600px] mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -552,7 +588,20 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
                           <option value="reservado">🟡 Reservado con Inicial</option>
                           <option value="vendido">🏁 Vendido (Ocultar de Vitrina)</option>
                         </select>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
+                        {financiautoEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => setVehicleFinanciable(veh.id, !veh.acceptsFinanciauto)}
+                            className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border cursor-pointer ${
+                              veh.acceptsFinanciauto
+                                ? 'bg-violet-500/20 text-violet-300 border-violet-500/40'
+                                : 'bg-slate-800 text-slate-300 border-slate-600'
+                            }`}
+                          >
+                            {veh.acceptsFinanciauto ? 'Financiable' : 'Solo Contado'}
+                          </button>
+                        )}
                           <button
                             type="button"
                             onClick={() => handleEditPrice(veh.id, veh.priceUsd)}

@@ -24,7 +24,7 @@ interface PublishVehicleModalProps {
 }
 
 export default function PublishVehicleModal({ isOpen, onClose }: PublishVehicleModalProps) {
-  const { addVehicle, activeSeller, sellers } = useAutoVitrina();
+  const { addVehicle, activeSeller, sellers, financiautoEnabled } = useAutoVitrina();
 
   const [title, setTitle] = useState('');
   const [brand, setBrand] = useState('Toyota');
@@ -123,7 +123,7 @@ export default function PublishVehicleModal({ isOpen, onClose }: PublishVehicleM
         inspectorNotes: inspectorNotes.trim(),
         verifiedAt: isVerified ? new Date().toISOString().split('T')[0] : undefined,
       },
-      acceptsFinanciauto,
+      acceptsFinanciauto: financiautoEnabled && acceptsFinanciauto,
       primaryOrientation,
       media: mediaItems,
       createdBySellerId: sellerObj.id,
@@ -448,6 +448,7 @@ export default function PublishVehicleModal({ isOpen, onClose }: PublishVehicleM
           </div>
 
           {/* Opciones de Financiamiento */}
+          {financiautoEnabled && (
           <div className="flex items-center justify-between p-3.5 bg-slate-950 rounded-2xl border border-slate-800">
             <label className="flex items-center gap-2.5 cursor-pointer">
               <input
@@ -461,6 +462,7 @@ export default function PublishVehicleModal({ isOpen, onClose }: PublishVehicleM
               </span>
             </label>
           </div>
+          )}
 
           <button
             type="submit"

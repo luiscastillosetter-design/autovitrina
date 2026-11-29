@@ -25,7 +25,7 @@ type ActiveTab = 'vitrina' | 'vendedor' | 'dueno' | 'financiauto';
 
 
 export default function HomePage() {
-  const { pushNotifications, dismissPushNotification, leads, testDrives } =
+  const { pushNotifications, dismissPushNotification, leads, testDrives, financiautoEnabled } =
     useAutoVitrina();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('vitrina');
@@ -42,7 +42,7 @@ export default function HomePage() {
       const params = new URLSearchParams(window.location.search);
       const sellerParam = params.get('v');
       if (sellerParam) setReferredSellerSlug(sellerParam);
-      fetch('/api/autovitrina?action=session', { cache: 'no-store' })
+      fetch('/api/autovitrina?action=session', { cache: 'no-store', credentials: 'include' })
         .then((r) => r.json())
         .then((d) => setIsAuth(!!d?.authenticated))
         .catch(() => setIsAuth(false));
@@ -63,6 +63,7 @@ export default function HomePage() {
     setIsPublishOpen(false);
     void fetch('/api/autovitrina', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'logout' }),
     }).catch(() => undefined);
@@ -77,6 +78,7 @@ export default function HomePage() {
     try {
       const res = await fetch('/api/autovitrina', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'verify_pin', payload: { pin } }),
       });
@@ -206,6 +208,7 @@ export default function HomePage() {
                   )}
                 </button>
 
+                {financiautoEnabled && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('financiauto')}
@@ -218,6 +221,7 @@ export default function HomePage() {
                   <Wallet className="w-4 h-4" />
                   <span>Financiauto</span>
                 </button>
+                )}
               </>
             )}
           </nav>
@@ -269,7 +273,7 @@ export default function HomePage() {
         {isAuth && activeTab === 'dueno' && (
           <OwnerDashboard onOpenPublishModal={() => setIsPublishOpen(true)} />
         )}
-        {isAuth && activeTab === 'financiauto' && <FinanciautoSuite />}
+        {isAuth && financiautoEnabled && activeTab === 'financiauto' && <FinanciautoSuite />}
       </div>
 
       {/* =====================================================================
@@ -277,7 +281,7 @@ export default function HomePage() {
          ===================================================================== */}
       <nav
         className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800 px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] grid gap-1 ${
-          isAuth ? 'grid-cols-5' : 'grid-cols-2'
+          isAuth ? (financiautoEnabled ? 'grid-cols-5' : 'grid-cols-4') : 'grid-cols-2'
         }`}
       >
         <button
@@ -326,6 +330,7 @@ export default function HomePage() {
           <span>Dueño</span>
         </button>
 
+        {financiautoEnabled && (
         <button
           type="button"
           onClick={() => setActiveTab('financiauto')}
@@ -336,6 +341,7 @@ export default function HomePage() {
           <Wallet className="w-5 h-5 mb-0.5" />
           <span>Financiauto</span>
         </button>
+        )}
 
         <button
           type="button"

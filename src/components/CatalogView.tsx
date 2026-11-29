@@ -37,6 +37,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
     sellers,
     incrementVehicleView,
     registerLeadAndBuildWhatsAppUrl,
+    financiautoEnabled,
   } = useAutoVitrina();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,7 +90,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
     return vehicles.filter((v) => {
       if (v.status === 'vendido') return false;
       if (onlyVerified && !v.isVerified) return false;
-      if (onlyFinanciauto && !v.acceptsFinanciauto) return false;
+      if (financiautoEnabled && onlyFinanciauto && !v.acceptsFinanciauto) return false;
       if (orientationFilter !== 'all' && v.primaryOrientation !== orientationFilter) {
         return false;
       }
@@ -105,7 +106,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
       }
       return true;
     });
-  }, [vehicles, onlyVerified, onlyFinanciauto, orientationFilter, selectedBrand, searchQuery]);
+  }, [vehicles, financiautoEnabled, onlyVerified, onlyFinanciauto, orientationFilter, selectedBrand, searchQuery]);
 
   const handleOpenVehicleDetail = (vehicle: Vehicle) => {
     incrementVehicleView(vehicle.id);
@@ -118,7 +119,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
   const handleOpenLeadInterceptor = (vehicle: Vehicle, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setLeadModalVehicle(vehicle);
-    setWantsFinanciauto(vehicle.acceptsFinanciauto);
+    setWantsFinanciauto(financiautoEnabled && vehicle.acceptsFinanciauto);
   };
 
   const handleConfirmWhatsAppRedirect = (e: React.FormEvent) => {
@@ -188,12 +189,12 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400">
                   Sello Verificado
                 </span>{' '}
-                o fináncialo por cuotas seguras.
+                {financiautoEnabled ? 'o fináncialo por cuotas seguras.' : 'al mejor precio de contado.'}
               </h1>
               <p className="text-slate-400 text-xs sm:text-sm md:text-base leading-relaxed">
                 Catálogo ultraliviano optimizado para cualquier conexión móvil en Venezuela.
                 Fotos reales en formato horizontal (PC) y vertical (Móvil), auditoría física de
-                agencia y planes con Reserva de Dominio vía <strong className="text-emerald-400">Financiauto</strong>.
+                agencia{financiautoEnabled && (<> y planes con Reserva de Dominio vía <strong className="text-emerald-400">Financiauto</strong></>)}.
               </p>
             </div>
 
@@ -213,11 +214,13 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                 <p className="text-xl md:text-2xl font-bold text-amber-400 mt-0.5">100% Legal</p>
                 <p className="text-[11px] text-slate-400 mt-1">Chasis y motor revisados</p>
               </div>
+              {financiautoEnabled && (
               <div className="col-span-2 sm:col-span-1 bg-slate-900/90 border border-emerald-500/20 rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-emerald-300/80">Financiauto</p>
                 <p className="text-xl md:text-2xl font-bold text-emerald-400 mt-0.5">50% Inicial</p>
                 <p className="text-[11px] text-slate-400 mt-1">Hasta 12 cuotas fijas</p>
               </div>
+              )}
             </div>
           </div>
 
@@ -251,6 +254,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                   <span>Solo Sello Verificado</span>
                 </button>
 
+                {financiautoEnabled && (
                 <button
                   type="button"
                   onClick={() => setOnlyFinanciauto(!onlyFinanciauto)}
@@ -263,6 +267,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                   <Calculator className="w-4 h-4" />
                   <span>Acepta Financiauto (Cuotas)</span>
                 </button>
+                )}
 
                 {/* Selector de formato visual: Todos, Apaisado (PC 16:9) o Vertical (Móvil 9:16) */}
                 <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 shrink-0">
@@ -477,7 +482,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                           </p>
                         </div>
 
-                        {vehicle.acceptsFinanciauto ? (
+                        {!financiautoEnabled ? null : vehicle.acceptsFinanciauto ? (
                           <div className="text-right border-l border-slate-800 pl-3">
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
                               <Sparkles className="w-3 h-3" /> Financiauto
@@ -714,7 +719,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                   </p>
 
                   {/* SIMULADOR INTERACTIVO DE CUOTAS FINANCIAUTO */}
-                  {selectedVehicle.acceptsFinanciauto && (
+                  {financiautoEnabled && selectedVehicle.acceptsFinanciauto && (
                     <div className="bg-gradient-to-b from-emerald-950/50 to-slate-900 border border-emerald-500/30 rounded-2xl p-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-400 uppercase">
@@ -868,7 +873,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                 />
               </div>
 
-              {leadModalVehicle.acceptsFinanciauto && (
+              {financiautoEnabled && leadModalVehicle.acceptsFinanciauto && (
                 <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-950 border border-emerald-500/30 cursor-pointer">
                   <input
                     type="checkbox"
