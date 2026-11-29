@@ -43,12 +43,14 @@ interface Provider {
   model: string;
 }
 
-const getProviders = (): Provider[] => [
+type AiMode = NonNullable<AiBody['mode']>;
+
+const getProviders = (mode: AiMode): Provider[] => [
   {
-    name: 'omniroute',
-    baseUrl: process.env.OMNIROUTE_BASE_URL || 'https://omniroute.telotengosolutions.com/v1',
-    key: process.env.OMNIROUTE_API_KEY,
-    model: 'auto/best-free',
+    name: 'mwapi',
+    baseUrl: process.env.MWAPI_BASE_URL || 'https://api.mwapi.dev/v1',
+    key: process.env.MWAPI_API_KEY,
+    model: mode === 'credit_scoring' ? 'claude-sonnet-5' : 'claude-haiku-4-5-20251001',
   },
   {
     name: 'groq',
@@ -87,9 +89,10 @@ async function callProvider(
 
 async function askAi(
   messages: { role: string; content: string }[],
-  json: boolean
+  json: boolean,
+  mode: AiMode
 ): Promise<{ text: string; provider: string } | null> {
-  for (const p of getProviders()) {
+  for (const p of getProviders(mode)) {
     const text = await callProvider(p, messages, json);
     if (text) return { text, provider: p.name };
   }
@@ -144,7 +147,8 @@ async function handleSalesPitch(body: AiBody) {
       { role: 'system', content: system },
       { role: 'user', content: user },
     ],
-    false
+    false,
+    'sales_pitch'
   );
   if (ai) return { ok: true, provider: ai.provider, pitch: ai.text };
   return { ok: true, provider: 'local', pitch: localPitch(v, question) };
@@ -202,7 +206,8 @@ async function handleParseReminder(body: AiBody) {
       { role: 'system', content: system },
       { role: 'user', content: user },
     ],
-    true
+    true,
+    'parse_reminder'
   );
   if (ai) {
     try {
@@ -268,7 +273,8 @@ async function handleCreditScoring(body: AiBody) {
       { role: 'system', content: system },
       { role: 'user', content: user },
     ],
-    true
+    true,
+    'credit_scoring'
   );
   if (ai) {
     try {
