@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useAutoVitrina } from '@/lib/store';
 import { siteConfig } from '@/config/site';
+import { FinancingControls, useFinancingState } from '@/components/FinancingControls';
+import { describePlan, fmtDate, TERM_SEP } from '@/lib/financingCalculator';
 import {
   ShieldCheck,
   Printer,
@@ -98,12 +100,11 @@ const usd = (n: number) =>
     maximumFractionDigits: 2,
   })}`;
 
-const calcInstallment = (principal: number, months: number, monthlyRatePct: number) => {
-  if (principal <= 0 || months <= 0) return 0;
-  const r = monthlyRatePct / 100;
-  const pmt = r > 0 ? (principal * r) / (1 - Math.pow(1 + r, -months)) : principal / months;
-  return Math.round(pmt * 100) / 100;
-};
+/** Plan guardado dentro de aiRiskVerdict: "VERDE Aprobado | 20 días · Pago único el DD/MM/AAAA" */
+const planOf = (c: Contract): string =>
+  c.aiRiskVerdict.includes(TERM_SEP)
+    ? c.aiRiskVerdict.split(TERM_SEP).slice(1).join(TERM_SEP)
+    : `${c.months} cuotas mensuales de ${usd(c.monthlyInstallmentUsd)}`;
 
 type Verdict = { label: string; color: string; ratio: number; note: string };
 
@@ -416,8 +417,6 @@ function Evaluador({
 }) {
   const candidates = vehicles.filter((v) => v.status !== 'vendido');
   const [vehicleId, setVehicleId] = useState('');
-  const [downPct, setDownPct] = useState(50);
-  const [months, setMonths] = useState(12);
   const [buyer, setBuyer] = useState({ name: '', cedula: '', phone: '', income: '' });
   const [guar, setGuar] = useState({ name: '', cedula: '', phone: '' });
   const [msg, setMsg] = useState('');
@@ -428,17 +427,25 @@ function Evaluador({
 
   const vehicle = candidates.find((v) => v.id === vehicleId) ?? candidates[0];
   const price = vehicle?.priceUsd ?? 0;
-  const down = Math.round(price * (downPct / 100) * 100) / 100;
-  const financed = Math.round((price - down) * 100) / 100;
-  const installment = calcInstallment(
-    financed,
-    months,
-    siteConfig.defaultAgency.monthlyInterestRatePct ?? 0
-  );
+  const { s: fin, api: finApi, result: plan } = useFinancingState(price, {
+    downPct: 50,
+    months: 12,
+    ratePercent: siteConfig.defaultAgency.monthlyInterestRatePct ?? 0,
+  });
+  // Re-sincroniza la inicial en $ al cambiar de vehículo
+  useEffect(() => {
+    finApi.resetForPrice(price);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [price]);
+  const down = plan.downPaymentUsd;
+  const financed = plan.principalUsd;
+  const installment = plan.installmentUsd;
+  const months = plan.installments;
+  const planText = describePlan(plan);
   const income = Number(buyer.income) || 0;
   const hasGuar = !!(guar.name.trim() && guar.cedula.trim() && guar.phone.trim());
   const gIncome = Number(guarIncome) || 0;
-  const sig = `${installment}|${income}|${hasGuar}|${gIncome}|${financed}|${months}`;
+  const sig = `${installment}|${income}|${hasGuar}|${gIncome}|${financed}|${planText}`;
   const localVerdict = useMemo(
     () => evaluateRisk(installment, income, hasGuar),
     [installment, income, hasGuar]
@@ -471,6 +478,8 @@ function Evaluador({
           monthlyInstallmentUsd: installment,
           financedUsd: financed,
           months,
+          termUnit: fin.termUnit,
+          termDescription: planText,
           hasGuarantor: hasGuar,
           guarantorIncomeUsd: gIncome,
         }),
@@ -524,11 +533,14 @@ function Evaluador({
       guarantorName: guar.name.trim(),
       guarantorCedula: guar.cedula.trim(),
       guarantorPhone: guar.phone.trim(),
-      aiRiskVerdict: fresh
-        ? { VERDE: 'VERDE Aprobado', AMARILLO: 'AMARILLO Condicionado', ROJO: 'ROJO Alto Riesgo' }[
-            fresh.verdict
-          ] ?? verdict.label
-        : verdict.label,
+      aiRiskVerdict:
+        (fresh
+          ? { VERDE: 'VERDE Aprobado', AMARILLO: 'AMARILLO Condicionado', ROJO: 'ROJO Alto Riesgo' }[
+              fresh.verdict
+            ] ?? verdict.label
+          : verdict.label) +
+        TERM_SEP +
+        planText,
       gpsDeviceId: legal.gpsImei.trim(),
       bodySerial: legal.bodySerial.trim().toUpperCase(),
       engineSerial: legal.engineSerial.trim().toUpperCase(),
@@ -567,44 +579,17 @@ function Evaluador({
             ))}
           </select>
         </div>
-        <div>
-          <label className={labelCls}>
-            Inicial: {downPct}% = {usd(down)}
-          </label>
-          <input
-            type="range"
-            min={40}
-            max={70}
-            step={5}
-            value={downPct}
-            onChange={(e) => setDownPct(Number(e.target.value))}
-            className="w-full accent-amber-400"
-          />
-        </div>
-        <div>
-          <label className={labelCls}>Cuotas mensuales</label>
-          <div className="grid grid-cols-4 gap-2">
-            {[6, 9, 12, 18].map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMonths(m)}
-                className={`py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
-                  months === m ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-300'
-                }`}
-              >
-                {m} meses
-              </button>
-            ))}
-          </div>
-        </div>
+        <FinancingControls state={fin} api={finApi} accent="amber" />
+        <p className="text-xs font-bold text-amber-300">{planText}</p>
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="bg-slate-950 rounded-xl p-2">
             <p className="text-[10px] text-slate-400">Saldo financiado</p>
             <p className="font-black text-sm">{usd(financed)}</p>
           </div>
           <div className="bg-slate-950 rounded-xl p-2">
-            <p className="text-[10px] text-slate-400">Cuota mensual</p>
+            <p className="text-[10px] text-slate-400">
+              {plan.schedule === 'single' ? `Pago único ${fmtDate(plan.dueDate)}` : 'Cuota'}
+            </p>
             <p className="font-black text-sm text-amber-400">{usd(installment)}</p>
           </div>
           <div className="bg-slate-950 rounded-xl p-2">
@@ -753,8 +738,8 @@ function LegalDocs({ c }: { c: Contract }) {
           </p>
           <p>
             <b>SEGUNDA (Forma de pago):</b> Inicial de <b>{usd(c.downPaymentUsd)}</b> y saldo de{' '}
-            <b>{usd(c.financedBalanceUsd)}</b> en <b>{c.months}</b> cuotas mensuales y consecutivas de{' '}
-            <b>{usd(c.monthlyInstallmentUsd)}</b>.
+            <b>{usd(c.financedBalanceUsd)}</b>, bajo la modalidad: <b>{planOf(c)}</b> (monto por pago{' '}
+            <b>{usd(c.monthlyInstallmentUsd)}</b>).
           </p>
           <p>
             <b>TERCERA (Reserva de Dominio):</b> Conforme a la <b>Ley sobre Ventas con Reserva de
@@ -927,7 +912,7 @@ function Torre({
               <div>
                 <p className="font-extrabold text-sm">{c.vehicleTitle}</p>
                 <p className="text-[11px] text-slate-400">
-                  {c.buyerName} • Placa *{c.vehiclePlate} • {usd(c.monthlyInstallmentUsd)}/mes
+                  {c.buyerName} • Placa *{c.vehiclePlate} • {planOf(c)}
                 </p>
               </div>
               <div>
@@ -1157,7 +1142,7 @@ function Inversores({
       <div className={`${cardCls} space-y-2`}>
         <h2 className="font-extrabold text-sm text-amber-400">Reparto exacto por cuota</h2>
         <p className="text-[11px] text-slate-400">
-          {c.vehicleTitle} • {c.months} cuotas de {usd(c.monthlyInstallmentUsd)}
+          {c.vehicleTitle} • {planOf(c)}
         </p>
         <Row label="Cobra el inversor por cuota" value={usd(perInstallmentInvestor)} tone="text-emerald-400" />
         <Row label="Gana la agencia por cuota" value={usd(perInstallmentAgency)} tone="text-amber-400" />

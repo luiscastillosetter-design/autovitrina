@@ -3,8 +3,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAutoVitrina } from '@/lib/store';
 import { Vehicle, MediaOrientation } from '@/types/autovitrina';
-import { calculateFinanciautoQuote } from '@/lib/mediaOptimizer';
 import { siteConfig } from '@/config/site';
+import { FinancingControls, useFinancingState } from '@/components/FinancingControls';
+import { fmtDate, whatsappBreakdown } from '@/lib/financingCalculator';
 import {
   ShieldCheck,
   Search,
@@ -31,6 +32,55 @@ interface CatalogViewProps {
   referredSellerSlug?: string | null;
 }
 
+function VehicleSimulator({
+  price,
+  onDetail,
+}: {
+  price: number;
+  onDetail: (text: string) => void;
+}) {
+  const { s, api, result } = useFinancingState(price, {
+    downPct: siteConfig.defaultAgency.defaultDownPaymentPct,
+    months: siteConfig.defaultAgency.maxInstallmentsMonths,
+    ratePercent: siteConfig.defaultAgency.monthlyInterestRatePct,
+  });
+  const detail = whatsappBreakdown(result, s.termUnit, s.termValue);
+  useEffect(() => {
+    onDetail(detail);
+  }, [detail, onDetail]);
+
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-950/90 p-3 rounded-xl border border-slate-800">
+        <div>
+          <p className="text-[11px] text-slate-400">Inicial ({result.downPaymentPercent}%)</p>
+          <p className="text-lg font-extrabold text-white">${result.downPaymentUsd.toLocaleString()}</p>
+        </div>
+        <div className="sm:border-l sm:border-slate-800 sm:pl-3">
+          <p className="text-[11px] text-slate-400">Saldo a financiar</p>
+          <p className="text-lg font-extrabold text-white">${result.principalUsd.toLocaleString()}</p>
+        </div>
+        <div className="sm:border-l sm:border-slate-800 sm:pl-3">
+          <p className="text-[11px] text-slate-400">
+            {result.schedule === 'single'
+              ? `Pago único · ${fmtDate(result.dueDate)}`
+              : result.schedule === 'biweekly'
+                ? `${result.installments} cuotas quincenales`
+                : `${result.installments} cuotas mensuales`}
+          </p>
+          <p className="text-lg font-extrabold text-emerald-400">
+            ${result.installmentUsd.toLocaleString()}
+          </p>
+        </div>
+      </div>
+      <p className="text-[11px] text-slate-400">
+        Recargo: ${result.interestUsd.toLocaleString()} · Total financiado: ${result.totalToPayUsd.toLocaleString()} · Vence: {fmtDate(result.dueDate)}
+      </p>
+      <FinancingControls state={s} api={api} accent="emerald" />
+    </>
+  );
+}
+
 export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
   const {
     vehicles,
@@ -51,8 +101,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
 
   // Calculadora interactiva Financiauto dentro de la ficha
-  const [customDownPct, setCustomDownPct] = useState<number>(50);
-  const [customMonths, setCustomMonths] = useState<number>(12);
+  const [financeDetail, setFinanceDetail] = useState<string>('');
 
   // Modal Interceptor de 1 Segundo para WhatsApp
   const [leadModalVehicle, setLeadModalVehicle] = useState<Vehicle | null>(null);
@@ -112,12 +161,14 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
     incrementVehicleView(vehicle.id);
     setSelectedVehicle(vehicle);
     setActiveMediaIndex(0);
-    setCustomDownPct(siteConfig.defaultAgency.defaultDownPaymentPct);
-    setCustomMonths(siteConfig.defaultAgency.maxInstallmentsMonths);
+    setFinanceDetail('');
   };
 
   const handleOpenLeadInterceptor = (vehicle: Vehicle, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
+    if (e) {
+      e.stopPropagation();
+      setFinanceDetail('');
+    }
     setLeadModalVehicle(vehicle);
     setWantsFinanciauto(financiautoEnabled && vehicle.acceptsFinanciauto);
   };
@@ -139,6 +190,7 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
       buyerPhone,
       wantsFinanciauto,
       referredSellerSlug,
+      financeDetail: financeDetail || undefined,
     });
 
     setLeadModalVehicle(null);
@@ -780,70 +832,11 @@ export default function CatalogView({ referredSellerSlug }: CatalogViewProps) {
                         </span>
                       </div>
 
-                      {(() => {
-                        const sim = calculateFinanciautoQuote(
-                          selectedVehicle.priceUsd,
-                          customDownPct,
-                          customMonths,
-                          siteConfig.defaultAgency.monthlyInterestRatePct
-                        );
-                        return (
-                          <>
-                            <div className="grid grid-cols-2 gap-2.5 bg-slate-950/90 p-3 rounded-xl border border-slate-800">
-                              <div>
-                                <p className="text-[11px] text-slate-400">Inicial ({customDownPct}%)</p>
-                                <p className="text-lg font-extrabold text-white">
-                                  ${sim.downPaymentUsd.toLocaleString()}
-                                </p>
-                              </div>
-                              <div className="border-l border-slate-800 pl-3">
-                                <p className="text-[11px] text-slate-400">
-                                  {customMonths} Cuotas Mensuales
-                                </p>
-                                <p className="text-lg font-extrabold text-emerald-400">
-                                  ${sim.monthlyInstallmentUsd.toLocaleString()}/mes
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="space-y-2 text-xs">
-                              <div className="flex justify-between">
-                                <span className="text-slate-400">Porcentaje de Inicial:</span>
-                                <span className="font-bold text-white">{customDownPct}%</span>
-                              </div>
-                              <input
-                                type="range"
-                                min={40}
-                                max={70}
-                                step={5}
-                                value={customDownPct}
-                                onChange={(e) => setCustomDownPct(Number(e.target.value))}
-                                className="w-full accent-emerald-400 cursor-pointer"
-                              />
-
-                              <div className="flex justify-between pt-1">
-                                <span className="text-slate-400">Plazo de pago:</span>
-                                <div className="flex gap-1.5">
-                                  {[6, 9, 12, 18].map((m) => (
-                                    <button
-                                      key={m}
-                                      type="button"
-                                      onClick={() => setCustomMonths(m)}
-                                      className={`px-2 py-0.5 rounded text-xs font-bold cursor-pointer ${
-                                        customMonths === m
-                                          ? 'bg-emerald-500 text-slate-950'
-                                          : 'bg-slate-800 text-slate-300'
-                                      }`}
-                                    >
-                                      {m}m
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          </>
-                        );
-                      })()}
+                      <VehicleSimulator
+                        key={selectedVehicle.id}
+                        price={selectedVehicle.priceUsd}
+                        onDetail={setFinanceDetail}
+                      />
                     </div>
                   )}
 

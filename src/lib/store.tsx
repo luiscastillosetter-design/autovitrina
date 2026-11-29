@@ -341,6 +341,7 @@ interface AutoVitrinaContextType {
     buyerPhone: string;
     wantsFinanciauto: boolean;
     referredSellerSlug?: string | null;
+    financeDetail?: string;
   }) => string;
   startTestDrive: (data: {
     vehicleId: string;
@@ -760,12 +761,14 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
     buyerPhone,
     wantsFinanciauto,
     referredSellerSlug,
+    financeDetail,
   }: {
     vehicle: Vehicle;
     buyerName: string;
     buyerPhone: string;
     wantsFinanciauto: boolean;
     referredSellerSlug?: string | null;
+    financeDetail?: string;
   }): string => {
     const targetSeller =
       (referredSellerSlug &&
@@ -804,9 +807,11 @@ export function AutoVitrinaProvider({ children }: { children: React.ReactNode })
 
     const financeText =
       wantsFinanciauto && vehicle.acceptsFinanciauto
-        ? `\n💳 *Modalidad:* Me interesa financiarlo con *Financiauto* (Inicial aprox. $${(
-            vehicle.minDownPaymentUsd || vehicle.priceUsd * 0.5
-          ).toLocaleString()} y cuotas mensuales).`
+        ? financeDetail
+          ? `\n💳 *Modalidad:* Me interesa financiarlo con *Financiauto*.\n📊 ${financeDetail}`
+          : `\n💳 *Modalidad:* Me interesa financiarlo con *Financiauto* (Inicial aprox. $${(
+              vehicle.minDownPaymentUsd || vehicle.priceUsd * 0.5
+            ).toLocaleString()} y cuotas mensuales).`
         : `\n💵 *Modalidad:* Compra de contado / Negociación directa.`;
 
     const verifiedBadge = vehicle.isVerified

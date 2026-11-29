@@ -22,6 +22,8 @@ interface AiBody {
   hasGuarantor?: boolean;
   financedUsd?: number;
   months?: number;
+  termUnit?: 'months' | 'days';
+  termDescription?: string;
   vehicle?: VehicleInput;
   question?: string;
   text?: string;
@@ -266,7 +268,7 @@ async function handleCreditScoring(body: AiBody) {
 
   const system =
     'Eres analista de riesgo crediticio para ventas de autos con reserva de dominio en Venezuela. Evalúa capacidad de pago con: cuota/ingreso del comprador (<=30% sano, 30-45% condicionado, >45% alto riesgo) y respaldo del fiador solidario. Responde SOLO JSON válido sin markdown: {"verdict":"VERDE"|"AMARILLO"|"ROJO","analysis":"máx. 40 palabras en español"}.';
-  const user = `Ingreso mensual comprador: $${income}. Cuota mensual: $${installment}. Saldo financiado: $${Number(body.financedUsd) || 0}. Plazo: ${Number(body.months) || 0} meses. Fiador solidario: ${hasGuarantor ? `SÍ, ingreso $${guarantorIncome || 'no declarado'}` : 'NO'}.`;
+  const user = `Ingreso mensual comprador: $${income}. Cuota mensual: $${installment}. Saldo financiado: $${Number(body.financedUsd) || 0}. Plazo: ${typeof body.termDescription === 'string' && body.termDescription ? body.termDescription.slice(0, 120) : `${Number(body.months) || 0} meses`}. Fiador solidario: ${hasGuarantor ? `SÍ, ingreso $${guarantorIncome || 'no declarado'}` : 'NO'}.`;
 
   const ai = await askAi(
     [
