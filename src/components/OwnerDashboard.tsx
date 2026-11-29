@@ -660,7 +660,7 @@ export default function OwnerDashboard({ onOpenPublishModal }: OwnerDashboardPro
                             onClick={() => setEditingVehicle(veh)}
                             className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
                           >
-                            Editar Todo
+                            Editar Vehículo
                           </button>
                           <button
                             type="button"
